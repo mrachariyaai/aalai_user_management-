@@ -54,5 +54,5 @@ def env(pg, tmp_path):
         assert resp.status_code == 201, resp.text
         return resp.json()
 
-    return {"app": app, "db": app.state.db, "keys": keys, "settings": settings, "client": client, "clock": clock,
+    return {"app": app, "issuer": issuer, "db": app.state.db, "keys": keys, "settings": settings, "client": client, "clock": clock,
             "service_auth": service_auth, "user_auth": user_auth, "create": create}

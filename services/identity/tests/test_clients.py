@@ -288,3 +288,33 @@ def test_clients_cannot_be_created_as_plain_identities(env):
                                   headers=env["service_auth"]("authentication"))
         assert resp.status_code == 422
     _assert_nothing_registered(env)
+
+
+def test_only_a_direct_user_may_register_or_read_clients(env):
+    owner = env["create"]()["id"]
+    app_id = _app(env, owner).json()["client_id"]
+    agent_id = _agent(env, owner).json()["agent_id"]
+    tables = "select (select count(*) from identities), (select count(*) from applications)," \
+             " (select count(*) from agents), (select count(*) from event_outbox where type = 'identity.created')"
+    before = _rows(env, tables)
+    token = env["issuer"].token
+    refused = {
+        "agent": token(agent_id, kind="agent"),
+        "application": token(app_id, kind="application"),
+        "agent with a user's sub": token(owner, kind="agent"),
+        "delegated": token(owner, act={"sub": agent_id}),
+    }
+    for who, bearer in refused.items():
+        headers = {"Authorization": f"Bearer {bearer}"}
+        responses = [
+            env["client"].post("/v1/applications", headers=headers, json={
+                "name": NAME, "client_type": "public", "redirect_uris": [REDIRECT]}),
+            env["client"].post("/v1/agents", headers=headers, json={
+                "name": NAME, "description": DESCRIPTION, "signing_jwk": _jwk(), "encryption_jwk": _jwk()}),
+            env["client"].get("/v1/applications", headers=headers),
+            env["client"].get(f"/v1/applications/{app_id}", headers=headers),
+        ]
+        for resp in responses:
+            assert resp.status_code == 403, (who, resp.request.method, resp.url.path, resp.text)
+            assert resp.json()["error"]["code"] == "user_required", (who, resp.text)
+    assert _rows(env, tables) == before

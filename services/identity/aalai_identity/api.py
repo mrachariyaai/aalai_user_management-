@@ -5,13 +5,13 @@ from __future__ import annotations
 from datetime import datetime, timezone
 from typing import Any, Literal
 
-from fastapi import APIRouter, Request
+from fastapi import APIRouter, Depends, Request
 from pydantic import BaseModel, Field
 from sqlalchemy.engine import RowMapping
 
 from aalai_common.access import AccessClass, access
 from aalai_common.context import RequestContext
-from aalai_common.errors import AalaiError, NotFound
+from aalai_common.errors import AalaiError, Forbidden, NotFound
 from aalai_common.uow import unit_of_work
 
 from .card import issue_card, verify_card
@@ -53,6 +53,13 @@ class AgentBody(BaseModel):
     description: Text = Field(max_length=500)
     signing_jwk: Any
     encryption_jwk: Any
+
+
+def _direct_user(ctx: RequestContext = access(AccessClass.SELF)) -> RequestContext:
+    """Only the person: no agent or application, and nobody acting on their behalf."""
+    if ctx.principal.kind != "user" or ctx.principal.act is not None:
+        raise Forbidden("user_required", "Only a signed-in person may do this")
+    return ctx
 
 
 def _now(request: Request) -> datetime:
@@ -203,7 +210,7 @@ def _registered(uow, kind: str, identity_id: str) -> None:
 
 @router.post("/v1/applications", status_code=201)
 def create_application(body: ApplicationBody, request: Request,
-                       ctx: RequestContext = access(AccessClass.SELF)):
+                       ctx: RequestContext = Depends(_direct_user)):
     with unit_of_work(request.app.state.db, ctx) as uow:
         client_id, did = register_application(
             uow.conn, ctx.principal.sub, request.app.state.settings.id_domain, name=body.name,
@@ -213,13 +220,13 @@ def create_application(body: ApplicationBody, request: Request,
 
 
 @router.get("/v1/applications")
-def my_applications(request: Request, ctx: RequestContext = access(AccessClass.SELF)):
+def my_applications(request: Request, ctx: RequestContext = Depends(_direct_user)):
     with request.app.state.db.transaction() as conn:
         return owned_applications(conn, ctx.principal.sub)
 
 
 @router.get("/v1/applications/{client_id}")
-def my_application(client_id: str, request: Request, ctx: RequestContext = access(AccessClass.SELF)):
+def my_application(client_id: str, request: Request, ctx: RequestContext = Depends(_direct_user)):
     with request.app.state.db.transaction() as conn:
         application = owned_application(conn, ctx.principal.sub, client_id)
     if application is None:
@@ -228,7 +235,7 @@ def my_application(client_id: str, request: Request, ctx: RequestContext = acces
 
 
 @router.post("/v1/agents", status_code=201)
-def create_agent(body: AgentBody, request: Request, ctx: RequestContext = access(AccessClass.SELF)):
+def create_agent(body: AgentBody, request: Request, ctx: RequestContext = Depends(_direct_user)):
     with unit_of_work(request.app.state.db, ctx) as uow:
         agent_id, did = register_agent(
             uow.conn, ctx.principal.sub, request.app.state.settings.id_domain, name=body.name,
