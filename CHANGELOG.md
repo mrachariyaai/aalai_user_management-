@@ -5,6 +5,23 @@ All notable changes to the AALAI platform. The format follows
 [Semantic Versioning](https://semver.org/spec/v2.0.0.html). [FEATURES.md](FEATURES.md)
 lists what each component does and its current version.
 
+## [0.3.0-alpha.4] - 2027-01-01
+
+Plan 4a, Task 4: guardians add minors.
+
+### Added
+- **aalai-user-profile 0.4.0:** a guardian adds a minor (`POST /v1/users/me/dependents`), lists them (`GET /v1/users/me/dependents`) and edits a minor's account (`PATCH /v1/users/me/dependents/{link_id}`).
+  - A minor is a real AALAI identity, minted by identity with no email or mobile, so it cannot sign in.
+  - The guardian check goes through a `GuardianVerifier`. The Phase 1 verifier needs a verified mobile and a self-declaration, and refuses to run in production.
+  - An `Idempotency-Key` makes a double tap add one child. The key is stored only as a hash.
+  - A guardian can have up to 10 dependents. If identity is down, the answer is 503 and nothing is written.
+  - `dependent.linked` carries IDs only. Every add and edit is audited, and the minor's ID stays out of audit details.
+- **aalai-identity 0.8.0:** user-profile may create a user identity with no identifier. `GET /internal/v1/identities/{id}` lists which contact types are verified, never their values.
+- **aalai-dev-console 0.16.0:** a "Dependents" tab adds, lists and edits minors.
+
+### Changed
+- **aalai-gateway 0.2.1:** the unused `/v1/dependents` route to identity is removed. Dependents live under `/v1/users/me/dependents`, which goes to user-profile.
+
 ## [0.3.0-alpha.3] - 2026-12-31
 
 Plan 4a, Task 3: vault-section metadata for data-vault.
@@ -319,6 +336,7 @@ This is the Plan 1 foundation: the service framework, the API gateway, and the e
   - internal APIs are blocked, and headers that clients could spoof are stripped.
 - Tooling: a local runner (`scripts/dev.sh`), cross-service end-to-end tests and CI.
 
+[0.3.0-alpha.4]: https://github.com/mrachariyaai/aalai_user_management-/compare/v0.3.0-alpha.3...v0.3.0-alpha.4
 [0.3.0-alpha.3]: https://github.com/mrachariyaai/aalai_user_management-/compare/v0.3.0-alpha.2...v0.3.0-alpha.3
 [0.3.0-alpha.2]: https://github.com/mrachariyaai/aalai_user_management-/compare/v0.3.0-alpha.1...v0.3.0-alpha.2
 [0.3.0-alpha.1]: https://github.com/mrachariyaai/aalai_user_management-/compare/v0.2.0...v0.3.0-alpha.1

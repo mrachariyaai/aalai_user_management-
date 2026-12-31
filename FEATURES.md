@@ -1,6 +1,6 @@
 # AALAI Platform: Feature List
 
-Platform version: **0.3.0-alpha.3** (history in [CHANGELOG.md](CHANGELOG.md))
+Platform version: **0.3.0-alpha.4** (history in [CHANGELOG.md](CHANGELOG.md))
 
 ## Versioning
 
@@ -20,13 +20,13 @@ Platform version: **0.3.0-alpha.3** (history in [CHANGELOG.md](CHANGELOG.md))
 | Component | Feature | Version | Status | Since |
 | --- | --- | --- | --- | --- |
 | `aalai-common` | Service framework (shared library) | 0.3.1 | Active | 0.1.0 |
-| `aalai-gateway` | API gateway (the only public entry point) | 0.2.0 | Active | 0.1.0 |
-| `aalai-identity` | PF-01 Identity | 0.7.0 | Core done (Plan 2) | 0.2.0-alpha.1 |
+| `aalai-gateway` | API gateway (the only public entry point) | 0.2.1 | Active | 0.1.0 |
+| `aalai-identity` | PF-01 Identity | 0.8.0 | Core done (Plan 2) | 0.2.0-alpha.1 |
 | `aalai-authentication` | PF-02 Authentication | 0.8.0 | Core done (Plan 2) | 0.2.0-alpha.7 |
-| `aalai-user-profile` | PF-03 User Profile | 0.3.0 | In progress (Plan 4a) | 0.3.0-alpha.1 |
+| `aalai-user-profile` | PF-03 User Profile | 0.4.0 | In progress (Plan 4a) | 0.3.0-alpha.1 |
 | `aalai-events` | PF-11 Events | 0.1.0 | Core done | 0.1.0 |
 | `aalai-audit` | PF-12 Audit | 0.2.0 | Core done | 0.1.0 |
-| `aalai-dev-console` | Dev console (testing UI, dev only) | 0.15.0 | Active, grows each task | 0.2.0-alpha.4 |
+| `aalai-dev-console` | Dev console (testing UI, dev only) | 0.16.0 | Active, grows each task | 0.2.0-alpha.4 |
 
 Planned components:
 
@@ -74,6 +74,7 @@ The tag in brackets is the version that added the feature: `[component version �
 - `[0.1.0 · 0.1.0]` One public entry point: the longest matching path prefix decides which service gets a request, and internal APIs are blocked however the path is spelled.
 - `[0.1.0 · 0.1.0]` Header handling: headers that clients could spoof are stripped or overwritten, and the client IP comes from the socket peer.
 - `[0.2.0 · 0.2.0-alpha.1]` `/.well-known/did.json` is routed to identity.
+- `[0.2.1 · 0.3.0-alpha.4]` The unused `/v1/dependents` route is gone. Dependents are under `/v1/users/me/dependents`, which goes to user-profile.
 
 ### PF-01 Identity (`aalai-identity`)
 
@@ -109,6 +110,7 @@ The tag in brackets is the version that added the feature: `[component version �
   - the authentication service looks clients up through `GET /internal/v1/clients/{id}`.
 - `[0.6.0 · 0.2.0-alpha.13]` Tokens issued to an application cannot register or list applications and agents, or use any `/me` route.
 - `[0.7.0 · 0.2.0]` Removing an email or mobile goes through authentication (`DELETE /v1/auth/identifiers/{id}`), which calls identity's internal endpoint; identity's public removal route is gone. The last identifier still cannot be removed.
+- `[0.8.0 · 0.3.0-alpha.4]` user-profile may create a user identity with no identifier: a guardian's minor, who cannot sign in. The internal identity lookup lists which contact types are verified, never their values.
 
 ### Dev console (`aalai-dev-console`, dev only)
 
@@ -136,6 +138,7 @@ The tag in brackets is the version that added the feature: `[component version �
 - `[0.13.0 · 0.3.0-alpha.1]` A "User profile" tab reads your account through the gateway.
 - `[0.14.0 · 0.3.0-alpha.2]` The "User profile" tab edits your account and preferences, and the raw request form can send PATCH. "What's built" checks your account and a preferences edit.
 - `[0.15.0 · 0.3.0-alpha.3]` A "Vault sections" tab records a section version, acting as data-vault.
+- `[0.16.0 · 0.3.0-alpha.4]` A "Dependents" tab adds, lists and edits a guardian's minors. The guardian needs a verified mobile.
 
 ### PF-02 Authentication (`aalai-authentication`)
 
@@ -199,6 +202,11 @@ The tag in brackets is the version that added the feature: `[component version �
   - Security notices are always delivered and cannot be opted out of.
   - Simultaneous edits of different fields both survive; an edit that changes nothing sends no `profile.updated`.
 - `[0.3.0 · 0.3.0-alpha.3]` Vault-section metadata: data-vault records which section (basic, lifestyle, shopping, location, family) changed and its version (`PUT /internal/v1/vault-sections`). Retries are harmless, an older version is refused, and `vault.section_updated` carries metadata only. `GET /v1/users/me` lists the sections.
+- `[0.4.0 · 0.3.0-alpha.4]` Guardians and minors: a guardian with a verified mobile adds a minor (`POST /v1/users/me/dependents`), then lists and edits them. The minor gets a real AALAI ID with no login.
+  - A repeated request with the same `Idempotency-Key` adds one child.
+  - A guardian can have up to 10 dependents.
+  - If identity is down, nothing is written.
+  - `dependent.linked` carries IDs only.
 
 ### PF-11 Events (`aalai-events`)
 

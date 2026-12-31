@@ -1,2 +1,2 @@
 """AALAI Dev Console: a development-only page for testing the platform services."""
-__version__ = "0.15.0"
+__version__ = "0.16.0"
