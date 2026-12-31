@@ -4,7 +4,7 @@ build-backend = "setuptools.build_meta"
 
 [project]
 name = "aalai-authentication"
-version = "0.5.0"
+version = "0.6.0"
 description = "AALAI authentication service: signing keys, sessions, access and refresh tokens (PF-02)"
 requires-python = ">=3.10"
 dependencies = ["aalai-common", "webauthn>=3.1", "pyotp>=2.9"]

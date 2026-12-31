@@ -1,6 +1,6 @@
 # AALAI Platform: Feature List
 
-Platform version: **0.2.0-alpha.11** (history in [CHANGELOG.md](CHANGELOG.md))
+Platform version: **0.2.0-alpha.12** (history in [CHANGELOG.md](CHANGELOG.md))
 
 ## Versioning
 
@@ -22,10 +22,10 @@ Platform version: **0.2.0-alpha.11** (history in [CHANGELOG.md](CHANGELOG.md))
 | `aalai-common` | Service framework (shared library) | 0.2.1 | Active | 0.1.0 |
 | `aalai-gateway` | API gateway (the only public entry point) | 0.2.0 | Active | 0.1.0 |
 | `aalai-identity` | PF-01 Identity | 0.5.0 | In progress (Plan 2) | 0.2.0-alpha.1 |
-| `aalai-authentication` | PF-02 Authentication | 0.5.0 | In progress (Plan 2) | 0.2.0-alpha.7 |
+| `aalai-authentication` | PF-02 Authentication | 0.6.0 | In progress (Plan 2) | 0.2.0-alpha.7 |
 | `aalai-events` | PF-11 Events | 0.1.0 | Core done | 0.1.0 |
 | `aalai-audit` | PF-12 Audit | 0.2.0 | Core done | 0.1.0 |
-| `aalai-dev-console` | Dev console (testing UI, dev only) | 0.8.0 | Active, grows each task | 0.2.0-alpha.4 |
+| `aalai-dev-console` | Dev console (testing UI, dev only) | 0.9.0 | Active, grows each task | 0.2.0-alpha.4 |
 
 Planned components:
 
@@ -125,6 +125,7 @@ The tag in brackets is the version that added the feature: `[component version �
 - `[0.6.0 · 0.2.0-alpha.9]` A "Passkeys" section: register, sign in, list and remove passkeys. Open the console at http://localhost:3199 for passkeys (the passkey site is `localhost`).
 - `[0.7.0 · 0.2.0-alpha.10]` An "MFA" section: enrol and confirm TOTP, generate recovery codes, and the second sign-in step.
 - `[0.8.0 · 0.2.0-alpha.11]` A "QR login" section that plays both sides: create and poll as the browser; inspect, approve or deny as the signed-in person.
+- `[0.9.0 · 0.2.0-alpha.12]` A "Recovery" section: recover with a recovery code, or by a second channel using the MFA step's token and the dev inbox.
 
 ### PF-02 Authentication (`aalai-authentication`)
 
@@ -162,8 +163,13 @@ The tag in brackets is the version that added the feature: `[component version �
   - the new session never outlives the approving one, and nothing is issued if the approver signed out meanwhile;
   - tokens issued to an application are never "the person": they cannot approve QR codes or manage sign-in factors;
   - a QR-started session cannot add a first sign-in factor.
+- `[0.6.0 · 0.2.0-alpha.12]` Account recovery:
+  - by a second verified channel (a code to a different email or mobile, after the first-factor code) or by a recovery code;
+  - every session ends, a new `recovery` session starts and may replace the lost factor, and a high-severity alert is raised;
+  - one 401 for every failure, whether or not the account exists; 5 failures per identifier and IP, 10 per IP, per hour;
+  - adding an email or mobile needs a recent, non-QR sign-in (and MFA once a second factor exists);
+  - recovery codes made in another session stop working when the account gains its first second factor.
 - Planned in Plan 2:
-  - account recovery;
   - an OIDC provider, and client credentials for agents.
 
 ### PF-11 Events (`aalai-events`)

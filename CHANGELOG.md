@@ -5,6 +5,22 @@ All notable changes to the AALAI platform. The format follows
 [Semantic Versioning](https://semver.org/spec/v2.0.0.html). [FEATURES.md](FEATURES.md)
 lists what each component does and its current version.
 
+## [0.2.0-alpha.12] - 2026-12-31
+
+Plan 2, Task 12.
+
+### Added
+- **aalai-authentication 0.6.0:** account recovery (`POST /v1/auth/recovery/verify`) for a person who lost a second factor.
+  - By a second channel: after a correct one-time code to one identifier, a recovery code sent (`/v1/auth/otp/send`, purpose `recovery`, bound to the sign-in's `mfa_token`) to a *different* verified email or mobile of the same account. One channel alone never gets past TOTP.
+  - Or by a recovery code with the account's identifier.
+  - On success every session of the account ends, a new session with amr `recovery` starts (never `mfa`), and a high-severity `account_recovered` security event is raised. A recovered session may remove the lost factor and set up new ones.
+  - Every failure is the same 401 `recovery_failed`, whether or not the account exists; 5 failures per identifier and IP, or 10 per IP, in an hour → 429.
+- **aalai-dev-console 0.9.0:** a "Recovery" section for both recovery routes.
+
+### Security
+- Adding an email or mobile to an account is now a factor change: it needs a sign-in from the last 10 minutes that was not made by QR, and MFA once the account has a second factor.
+- Recovery codes are tied to the session that made them; when an account gains its first second factor, codes made in any other session stop working.
+
 ## [0.2.0-alpha.11] - 2026-12-31
 
 Plan 2, Task 11.
@@ -201,6 +217,7 @@ This is the Plan 1 foundation: the service framework, the API gateway, and the e
   - internal APIs are blocked, and headers that clients could spoof are stripped.
 - Tooling: a local runner (`scripts/dev.sh`), cross-service end-to-end tests and CI.
 
+[0.2.0-alpha.12]: https://github.com/mrachariyaai/aalai_user_management-/compare/v0.2.0-alpha.11...v0.2.0-alpha.12
 [0.2.0-alpha.11]: https://github.com/mrachariyaai/aalai_user_management-/compare/v0.2.0-alpha.10...v0.2.0-alpha.11
 [0.2.0-alpha.10]: https://github.com/mrachariyaai/aalai_user_management-/compare/v0.2.0-alpha.9...v0.2.0-alpha.10
 [0.2.0-alpha.9]: https://github.com/mrachariyaai/aalai_user_management-/compare/v0.2.0-alpha.8...v0.2.0-alpha.9
