@@ -131,8 +131,12 @@ class Passkeys:
                 for row in held])
         return options_to_json_dict(options)
 
-    def register(self, uow: UoW, identity_id: str, credential: dict, *, name: str, now: datetime) -> str:
-        """Keep the passkey ``credential`` proves, made for this person's challenge: its ``atr_`` id."""
+    def register(self, uow: UoW, identity_id: str, credential: dict, *, name: str, now: datetime,
+                 session_id: str | None = None) -> str:
+        """Keep the passkey ``credential`` proves, made for this person's challenge: its ``atr_`` id.
+
+        ``session_id``: the session adding it, if it is the person's first second factor.
+        """
         challenge = self._use(f"passkey:register:{identity_id}", status=400)
         try:
             parsed = parse_registration_credential_json(credential)
@@ -144,10 +148,10 @@ class Passkeys:
         authenticator_id = new_id("atr")
         inserted = uow.conn.execute(text(
             "insert into authenticators (id, identity_id, type, name, credential_id, public_key, sign_count,"
-            " transports, created_at, confirmed_at)"
+            " transports, created_at, confirmed_at, session_id)"
             " values (:id, :identity_id, 'passkey', :name, :credential_id, :public_key, :sign_count, :transports,"
-            " :now, :now) on conflict (credential_id) do nothing"),
-            {"id": authenticator_id, "identity_id": identity_id, "name": name,
+            " :now, :now, :session_id) on conflict (credential_id) do nothing"),
+            {"id": authenticator_id, "identity_id": identity_id, "name": name, "session_id": session_id,
              "credential_id": verified.credential_id, "public_key": verified.credential_public_key,
              "sign_count": verified.sign_count, "now": now,
              "transports": [t.value for t in parsed.response.transports or []]})

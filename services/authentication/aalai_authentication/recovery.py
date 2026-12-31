@@ -1,11 +1,14 @@
-"""Account recovery, for a person with TOTP turned on who lost it: what proves them, and the limits around it.
+"""Account recovery, for a person who lost their second factor (a TOTP, or a passkey): what proves them, and the
+limits around it.
 
 Recovery restores sign-in and nothing else: it signs out every session of the identity and starts
 one with amr ``["recovery"]``, never ``mfa``, which may then replace the lost factor
 (``factors``). It never touches vault data. Either of two things proves the person:
 
 - A second channel. An MFA token (``mfa``) proves the first: a right code sent to one of the
-  identity's identifiers, which its record names by blind index. A code sent for ``recovery``
+  identity's identifiers, which its record names by blind index. It is the token of a sign-in that
+  asked for a TOTP, or the recovery-only one beside the session of a sign-in by a code for someone
+  holding a passkey but no TOTP. A code sent for ``recovery``
   with that token is bound to it (the OTP's purpose names the token's challenge), and recovers the
   account only if it was sent to a *different* verified identifier of the same identity. One
   channel alone, as a SIM swap gives, never passes TOTP.

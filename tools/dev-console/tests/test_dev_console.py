@@ -166,6 +166,10 @@ def test_recovery_tab_recovers_by_code_and_through_a_second_channel():
         assert used in script, used
     recover = script[script.index("async function recoverWithCode"):]
     assert "signedIn(reply.body)" in recover[:recover.index("function setUpRecovery")]
+    # A passkey holder's sign-in with a code keeps the recovery-only MFA token that comes with its session.
+    verify = script[script.index("async function verifyCode"):]
+    verify = verify[:verify.index("async function verifySecondFactor")]
+    assert verify.index("signedIn(reply.body);") < verify.index("if (reply.body.mfa_token) mfaToken = reply.body.mfa_token;")
 
 
 def test_oidc_tab_runs_the_code_flow_and_client_credentials():

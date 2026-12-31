@@ -341,8 +341,9 @@
       </section>
 
       <section data-title="Recovery">
-        <p class="hint">For someone with TOTP turned on who lost it. A recovery signs every session of the account
-          out and signs in with amr ["recovery"], which may replace the lost factor on the MFA tab (it is no MFA
+        <p class="hint">For someone who lost their second factor: a TOTP, or a passkey (a sign-in with a code then
+          comes with an MFA token for recovery only, kept for this tab). A recovery signs every session of the account
+          out and signs in with amr ["recovery"], which may replace the lost factor on the MFA or Passkeys tab (it is no MFA
           session anywhere else). It restores sign-in only. Any failure is 401 recovery_failed, alike; too many from
           this IP are 429 recovery_locked. The tokens are kept in page memory, as after any sign-in.</p>
         <form method="post" autocomplete="off" id="recovery-code-form">

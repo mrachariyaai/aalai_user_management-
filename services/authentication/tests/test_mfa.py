@@ -331,6 +331,82 @@ def test_otp_login_with_totp_requires_mfa_step(env):
     assert resp.status_code == 200 and _claims(resp.json()["access_token"])["amr"] == ["passkey", "mfa"]
 
 
+def test_passkey_holder_without_totp_gets_a_recovery_only_mfa_token_on_otp_sign_in(env):
+    """A sign-in by a code for someone holding a passkey but no TOTP gets its session, which manages no
+    factor, and beside it an MFA token for recovery only: with it and a second channel, a person who
+    lost their passkey can still recover the account and replace it."""
+    kv = env["kv"]
+    person = _person(env)
+    sub = person["identity_id"]
+    # With no second factor held, the answer is as it always was: a session, and nothing more.
+    resp = _sign_in(env)
+    assert resp.status_code == 200, resp.text
+    assert set(resp.json()) == TOKEN_FIELDS | {"device_token"}
+    assert _register_passkey(env, person["auth"], SoftAuthenticator(RP_ID, ORIGIN)).status_code == 201
+    _next_step(env)
+
+    resp = _sign_in(env, headers=PHONE, device={"name": "Phone"}, refresh_delivery="cookie")
+    assert resp.status_code == 200, resp.text
+    assert resp.headers["cache-control"] == "no-store" and resp.headers["set-cookie"].startswith("aalai_rt=")
+    done = resp.json()
+    assert set(done) == TOKEN_FIELDS - {"refresh_token"} | {"device_token", "mfa_token", "methods"}
+    assert done["methods"] == ["recovery"]
+    token = done["mfa_token"]
+    assert re.fullmatch(r"[A-Za-z0-9_-]{43}", token)  # 32 random bytes, base64url, as every MFA token
+    assert (_claims(done["access_token"])["sub"], _claims(done["access_token"])["amr"]) == (sub, ["otp"])
+    assert _logins(env)[-1]["result"] == "success"  # a session was made: no MFA step was asked for
+
+    # The KV keeps it as any MFA token, for as long: the first factor, which recovery must differ from.
+    raw = kv.get(_mfa_key(token))
+    assert token not in raw and "Phone" not in raw
+    record = json.loads(raw)
+    assert (record["identity_id"], record["method"], record["amr"], record["methods"]) == \
+        (sub, "otp", ["otp"], ["recovery"])
+    assert record["first_factor"] and record["delivery"] == "cookie"
+    assert record["expires_at"] == pytest.approx(env["clock"]() + 300, abs=5)
+
+    # The session from a code alone still manages no factor.
+    for method, path in (("POST", "/v1/auth/totp/enroll"), ("POST", "/v1/auth/recovery-codes"),
+                         ("POST", "/v1/auth/passkeys/register/options")):
+        refused = env["client"].request(method, path, headers=_bearer(done["access_token"]))
+        assert (refused.status_code, _error(refused)) == (403, "mfa_required"), path
+
+    # With a TOTP in use, the MFA step is asked for instead, as before.
+    _with_totp(env, _mfa_session(env, person))
+    _next_step(env)
+    resp = _sign_in(env)
+    assert resp.json() == {"status": "mfa_required", "mfa_token": resp.json()["mfa_token"],
+                           "methods": ["totp", "recovery_code"]}
+
+
+def test_recovery_only_mfa_token_is_refused_at_the_totp_step(env):
+    c, kv = env["client"], env["kv"]
+    person = _person(env)
+    assert _register_passkey(env, person["auth"], SoftAuthenticator(RP_ID, ORIGIN)).status_code == 201
+    codes = _recovery_codes(env, _mfa_session(env, person)["auth"])
+    _next_step(env)
+    token = _sign_in(env).json()["mfa_token"]
+    multi_factor = "select id from sessions where 'mfa' = any(amr)"
+    before = _rows(env, multi_factor)
+
+    # It completes no sign-in: not with a TOTP code, nor with a recovery code, which stays unspent.
+    for method, code in (("totp", "123456"), ("recovery_code", codes[0]), ("recovery_code", codes[1])):
+        resp = _mfa(env, token, method, code)
+        assert (resp.status_code, _error(resp)) == (400, "invalid_mfa_token"), method
+    assert _rows(env, multi_factor) == before
+    assert _authenticators(env, _mfa_session(env, person)["auth"])["recovery_codes_left"] == 10
+    assert kv.get(_mfa_key(token) + ":attempts") is None  # and counts no attempt
+    assert [r["reason"] for r in _logins(env)[-3:]] == ["invalid_mfa_token"] * 3
+
+    # It is still good for recovery, for as long as any MFA token: 300 s.
+    recovery = {"channel": "email", "destination": OTHER_EMAIL, "purpose": "recovery", "mfa_token": token}
+    assert c.post("/v1/auth/otp/send", json=recovery).status_code == 202
+    _later(env, 300)
+    resp = c.post("/v1/auth/otp/send", json=recovery)
+    assert (resp.status_code, _error(resp)) == (401, "recovery_failed")
+    assert kv.get(_mfa_key(token)) is None
+
+
 def test_mfa_token_is_bound_to_its_device_works_once_and_expires(env):
     person = _person(env)
     secret = _with_totp(env, person)["secret"]
@@ -645,6 +721,69 @@ def test_first_passkey_revokes_recovery_codes_from_other_sessions(env):
     assert _error(_mfa(env, token, "recovery_code", codes[1])) == "invalid_mfa_code"
 
 
+def test_session_that_added_the_first_passkey_may_make_recovery_codes(env):
+    """The person's own setup, in one session from a code alone: a first passkey, then recovery codes."""
+    env["clock"].offset = -700  # then on: the session is 300 s old, then 601 s
+    person = _person(env)
+    sub = person["identity_id"]
+    taken = env["sign_in"](sub)
+    _later(env, 300)
+    own, taken = _refreshed(env, person), _refreshed(env, taken)
+    _recovery_codes(env, taken["auth"])  # another session's codes, which the first passkey ends
+    assert _register_passkey(env, own["auth"], SoftAuthenticator(RP_ID, ORIGIN)).status_code == 201
+    assert _audits(env, "auth.recovery_codes.revoked") == _codes_revoked(sub, 10)
+    [added_by] = _rows(env, "select session_id from authenticators where type = 'passkey'")
+    assert added_by == {"session_id": own["session_id"]}
+
+    codes = _recovery_codes(env, own["auth"])  # no MFA in its amr, but it added the first second factor
+    made_by = _rows(env, "select distinct session_id from authenticators where type = 'recovery_code'"
+                         " and revoked_at is null")
+    assert made_by == [{"session_id": own["session_id"]}]  # bound to it, as every set is
+    assert _audits(env, "auth.recovery_codes.generated")[-1][0] == sub
+
+    # A later second factor revokes nothing: the codes are the person's own.
+    assert _register_passkey(env, _mfa_session(env, person)["auth"], SoftAuthenticator(RP_ID, ORIGIN)
+                             ).status_code == 201
+    assert _audits(env, "auth.recovery_codes.revoked") == _codes_revoked(sub, 10)
+    assert _authenticators(env, own["auth"])["recovery_codes_left"] == 10
+
+    # Only while the session is new, as for any first factor.
+    _later(env, 301)
+    late = _refreshed(env, own)
+    resp = env["client"].post("/v1/auth/recovery-codes", headers=late["auth"])
+    assert (resp.status_code, _error(resp)) == (403, "mfa_required")
+    resp = _recover_with_code(env, codes[0])
+    assert resp.status_code == 200, resp.text
+    assert _claims(resp.json()["access_token"])["sub"] == sub
+
+    # A first TOTP is a first second factor as well.
+    b = _person(env, OTHER_EMAIL)
+    _with_totp(env, b)
+    assert len(_recovery_codes(env, b["auth"])) == 10
+
+
+def test_other_otp_session_cannot_make_recovery_codes_once_a_passkey_is_held(env):
+    c = env["client"]
+    person = _person(env)
+    sub = person["identity_id"]
+    other, by_qr = env["sign_in"](sub), env["sign_in"](sub, amr=("qr",))
+    resp = _register_passkey(env, person["auth"], SoftAuthenticator(RP_ID, ORIGIN))
+    assert resp.status_code == 201, resp.text
+    first = resp.json()["authenticator_id"]
+    for session in (other, by_qr, env["sign_in"](sub)):  # sessions from one factor, older or newer
+        resp = c.post("/v1/auth/recovery-codes", headers=session["auth"])
+        assert (resp.status_code, _error(resp)) == (403, "mfa_required"), session["session_id"]
+    assert _rows(env, "select 1 from authenticators where type = 'recovery_code'") == []
+
+    # Nor does the session that added it once it is gone: another passkey is the person's now.
+    mfa = _mfa_session(env, person)
+    assert _register_passkey(env, mfa["auth"], SoftAuthenticator(RP_ID, ORIGIN)).status_code == 201
+    assert c.delete(f"/v1/auth/authenticators/{first}", headers=mfa["auth"]).status_code == 204
+    resp = c.post("/v1/auth/recovery-codes", headers=person["auth"])
+    assert (resp.status_code, _error(resp)) == (403, "mfa_required")
+    assert len(_recovery_codes(env, mfa["auth"])) == 10
+
+
 # Who may change a factor
 
 
@@ -659,21 +798,23 @@ def test_factor_management_requires_mfa_once_a_second_factor_exists(env):
     assert c.delete(f"/v1/auth/authenticators/{pending['authenticator_id']}", headers=one).status_code == 204
     totp = _with_totp(env, a)
 
-    # From then on, every change needs a multi-factor session.
+    # From then on, every change needs a multi-factor session. (Only the session that added the first
+    # second factor, here "one", may still make recovery codes while it is new: the person's own setup.)
     mfa = _mfa_session(env, a)["auth"]
+    other = env["sign_in"](a["identity_id"])["auth"]  # from one factor too, and it added none
     options = c.post("/v1/auth/passkeys/register/options", headers=mfa).json()
     credential = SoftAuthenticator(RP_ID, ORIGIN).create(options)
     factors = "select id, type, revoked_at, confirmed_at, last_used_step from authenticators order by id"
     before = _rows(env, factors)
-    for method, path, body in (
-            ("POST", "/v1/auth/totp/enroll", None),
-            ("POST", "/v1/auth/totp/confirm", {"code": _totp(env, totp["secret"], 1)}),
-            ("DELETE", f"/v1/auth/authenticators/{totp['authenticator_id']}", None),
-            ("DELETE", f"/v1/auth/authenticators/{new_id('atr')}", None),
-            ("POST", "/v1/auth/recovery-codes", None),
-            ("POST", "/v1/auth/passkeys/register/options", None),
-            ("POST", "/v1/auth/passkeys/register/verify", {"credential": credential})):
-        resp = c.request(method, path, headers=one, json=body)
+    for auth, method, path, body in (
+            (one, "POST", "/v1/auth/totp/enroll", None),
+            (one, "POST", "/v1/auth/totp/confirm", {"code": _totp(env, totp["secret"], 1)}),
+            (one, "DELETE", f"/v1/auth/authenticators/{totp['authenticator_id']}", None),
+            (one, "DELETE", f"/v1/auth/authenticators/{new_id('atr')}", None),
+            (other, "POST", "/v1/auth/recovery-codes", None),
+            (one, "POST", "/v1/auth/passkeys/register/options", None),
+            (one, "POST", "/v1/auth/passkeys/register/verify", {"credential": credential})):
+        resp = c.request(method, path, headers=auth, json=body)
         assert (resp.status_code, _error(resp)) == (403, "mfa_required"), (method, path)
     assert _rows(env, factors) == before
     assert _authenticators(env, one)["recovery_codes_left"] == 10
@@ -704,11 +845,14 @@ def test_factor_management_requires_mfa_once_a_second_factor_exists(env):
     resp = _register_passkey(env, one, SoftAuthenticator(RP_ID, ORIGIN))
     assert resp.status_code == 201, resp.text
     passkey_id = resp.json()["authenticator_id"]
-    for method, path in (("POST", "/v1/auth/totp/enroll"), ("POST", "/v1/auth/recovery-codes"),
-                         ("POST", "/v1/auth/passkeys/register/options"),
+    for method, path in (("POST", "/v1/auth/totp/enroll"), ("POST", "/v1/auth/passkeys/register/options"),
                          ("DELETE", f"/v1/auth/authenticators/{passkey_id}")):
         resp = c.request(method, path, headers=one)
         assert (resp.status_code, _error(resp)) == (403, "mfa_required"), (method, path)
+    # Only recovery codes: the session that added the first second factor may make them while it is new.
+    assert c.post("/v1/auth/recovery-codes", headers=one).status_code == 201
+    resp = c.post("/v1/auth/recovery-codes", headers=env["sign_in"](b["identity_id"])["auth"])
+    assert (resp.status_code, _error(resp)) == (403, "mfa_required")
     by_passkey = _mfa_session(env, b, amr=("passkey", "mfa"))["auth"]
     _enroll(env, by_passkey)
     assert c.delete(f"/v1/auth/authenticators/{passkey_id}", headers=by_passkey).status_code == 204

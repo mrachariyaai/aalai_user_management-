@@ -1,11 +1,12 @@
 """Account recovery: ``POST /v1/auth/recovery/verify``, through a second channel or with a recovery code.
 
 The code for a second channel is sent by ``POST /v1/auth/otp/send`` with purpose ``recovery`` and
-the MFA token of the first (``recovery_purpose``, which ``api_otp`` asks). A recovery signs in with
+the MFA token of the first (``recovery_purpose``, which ``api_otp`` asks), the token of a sign-in
+that asked for a TOTP or the recovery-only one of a passkey holder's sign-in by a code. A recovery signs in with
 amr ``["recovery"]`` and, in that session's own transaction, spends the recovery code or ends the
 MFA token and signs every other session of the identity out (reason ``account_recovery``): if they
 cannot be signed out, nothing is done. ``security.detected`` ``account_recovered`` (high) is
-raised. No TOTP is asked for: recovery is for a lost one. What it checks, and its limits: ``recovery``.
+raised. No second factor is asked for: recovery is for a lost one. What it checks, and its limits: ``recovery``.
 """
 from __future__ import annotations
 

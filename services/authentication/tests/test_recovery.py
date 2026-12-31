@@ -276,6 +276,56 @@ def test_recovery_via_second_channel_revokes_all_sessions_and_raises_security_ev
     assert len(_rows(env, "select 1 from sessions where identity_id = :i and revoked_at is null", i=sub)) == 1
 
 
+def _register_passkey(env, auth: dict, authenticator: SoftAuthenticator):
+    options = env["client"].post("/v1/auth/passkeys/register/options", headers=auth)
+    assert options.status_code == 200, options.text
+    return env["client"].post("/v1/auth/passkeys/register/verify", headers=auth,
+                              json={"credential": authenticator.create(options.json())})
+
+
+def test_lost_passkey_person_recovers_by_second_channel_and_replaces_the_passkey(env):
+    """Their only second factor was a passkey, on the phone they lost. A code to one identifier signs
+    them in with one factor, which manages no factor; its recovery-only MFA token and a code to their
+    other identifier recover the account, and the recovered session replaces the passkey."""
+    c = env["client"]
+    person = _person(env, EMAIL, MOBILE)
+    sub = person["identity_id"]
+    resp = _register_passkey(env, person["auth"], SoftAuthenticator(RP_ID, ORIGIN))
+    assert resp.status_code == 201, resp.text
+    lost = resp.json()["authenticator_id"]
+    _next_step(env)
+
+    sent = _send(env, EMAIL)
+    resp = c.post("/v1/auth/otp/verify", json={"otp_id": sent.json()["otp_id"], "code": _inbox(env, EMAIL)[0]["code"]})
+    assert resp.status_code == 200, resp.text
+    one = resp.json()
+    assert one["methods"] == ["recovery"]
+    for method, path in (("DELETE", f"/v1/auth/authenticators/{lost}"), ("POST", "/v1/auth/passkeys/register/options")):
+        refused = c.request(method, path, headers=_bearer(one["access_token"]))
+        assert (refused.status_code, _error(refused)) == (403, "mfa_required"), path
+
+    otp_id, code = _recovery_otp(env, one["mfa_token"], SPELLINGS[MOBILE])
+    resp = _by_channel(env, one["mfa_token"], otp_id, code)
+    assert resp.status_code == 200, resp.text
+    recovered = _bearer(resp.json()["access_token"])
+    assert _claims(resp.json()["access_token"])["amr"] == ["recovery"]
+    assert _security(env, "account_recovered") == [(None, {"kind": "account_recovered", "severity": "high"})]
+    assert c.get("/v1/auth/sessions", headers=_bearer(one["access_token"])).status_code == 401  # signed out
+    assert _error(_by_channel(env, one["mfa_token"], otp_id, code)) == "recovery_failed"  # used up
+
+    assert c.delete(f"/v1/auth/authenticators/{lost}", headers=recovered).status_code == 204
+    replacement = SoftAuthenticator(RP_ID, ORIGIN)
+    resp = _register_passkey(env, recovered, replacement)
+    assert resp.status_code == 201, resp.text
+    held = _rows(env, "select id from authenticators where type = 'passkey' and revoked_at is null")
+    assert held == [{"id": resp.json()["authenticator_id"]}]
+    options = c.post("/v1/auth/passkeys/login/options").json()
+    resp = c.post("/v1/auth/passkeys/login/verify",
+                  json={"challenge_id": options["challenge_id"], "credential": replacement.get(options["options"])})
+    assert resp.status_code == 200, resp.text
+    assert _claims(resp.json()["access_token"])["sub"] == sub
+
+
 def test_second_channel_must_differ_from_first_factor(env):
     kv = env["kv"]
     person = _person(env, EMAIL, MOBILE)

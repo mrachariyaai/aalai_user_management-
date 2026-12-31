@@ -21,7 +21,7 @@ from aalai_common.errors import Forbidden, NotFound, ValidationFailed
 from aalai_common.ids import is_valid_id
 from aalai_common.uow import unit_of_work
 
-from .factors import guard_factor_change, guard_factor_setup, holds_second_factor
+from .factors import first_second_factor_session, guard_factor_change, guard_factor_setup, holds_second_factor
 from .identity_client import DeviceInfo, Text
 from .logins import direct_user, signed_in
 from .mfa import end_codes_of_other_sessions, recovery_codes_left
@@ -70,7 +70,8 @@ def register_passkey(body: RegisterBody, request: Request, ctx: RequestContext =
             guard_factor_setup(uow.conn, ctx.principal, now=now, max_age_s=state.settings.factor_setup_max_age_s)
             first = not holds_second_factor(uow.conn, ctx.principal.sub)  # as the guard's lock keeps it
             authenticator_id = state.passkeys.register(uow, ctx.principal.sub, body.credential,
-                                                       name=(body.name or "").strip() or DEFAULT_NAME, now=now)
+                                                       name=(body.name or "").strip() or DEFAULT_NAME, now=now,
+                                                       session_id=first_second_factor_session(ctx.principal, first))
             uow.audit("auth.passkey.registered", resource_type="authenticator", resource_id=authenticator_id)
             if first:  # the recovery codes another session made end with it
                 end_codes_of_other_sessions(uow, ctx.principal, now=now)

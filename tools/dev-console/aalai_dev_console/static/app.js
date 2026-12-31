@@ -400,6 +400,8 @@ async function verifyCode(otpId, code) {
     $("mfa-verify-form").hidden = false;
   } else {
     signedIn(reply.body);
+    // Someone holding a passkey but no TOTP: beside the session, an MFA token for recovery only.
+    if (reply.body.mfa_token) mfaToken = reply.body.mfa_token;
   }
 }
 

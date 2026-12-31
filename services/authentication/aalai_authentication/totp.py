@@ -75,10 +75,12 @@ class Totp:
              "secret_enc": self.cipher.encrypt(secret, aad=authenticator_id)})
         return Enrolment(authenticator_id, secret, otpauth_uri(identity_id, secret))
 
-    def confirm(self, conn: Connection, identity_id: str, code: str, *, now: datetime) -> str:
+    def confirm(self, conn: Connection, identity_id: str, code: str, *, now: datetime,
+                session_id: str | None = None) -> str:
         """Put the waiting TOTP in use with one of its codes, in place of the one in use: its id.
 
         409 ``totp_not_enrolled`` if none is waiting; 400 ``InvalidTotpCode`` for a wrong code.
+        ``session_id``: the session confirming it, if it is the person's first second factor.
         """
         waiting = conn.execute(text(
             "select id, secret_enc, last_used_step from authenticators where identity_id = :identity_id"
@@ -88,6 +90,8 @@ class Totp:
             raise Conflict("totp_not_enrolled", "There is no TOTP enrolment to confirm; enrol first")
         if not self._use(conn, waiting, code, now=now, confirming=True):
             raise InvalidTotpCode()
+        conn.execute(text("update authenticators set session_id = :session_id where id = :id"),
+                     {"session_id": session_id, "id": waiting.id})
         conn.execute(text(
             "update authenticators set revoked_at = :now where identity_id = :identity_id and type = 'totp'"
             " and confirmed_at is not null and revoked_at is null and id <> :id"),

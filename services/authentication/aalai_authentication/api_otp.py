@@ -3,7 +3,17 @@
 Sending a code never asks identity whether the destination has an account, so its answer is the
 same either way. Only someone who has just proved control of a destination with its code learns
 whether it has an account. A code for ``recovery`` is sent with the MFA token of a sign-in that
-asked for a second factor, and is bound to it (``api_recovery``).
+asked for a second factor, or with the recovery-only MFA token of one that did not, and is bound
+to it (``api_recovery``).
+
+The answer of ``POST /v1/auth/otp/verify`` for an account:
+
+- with a TOTP in use: ``{"status": "mfa_required", "mfa_token", "methods": ["totp", "recovery_code"]}``,
+  and no session (``api_mfa.mfa_step``);
+- holding a second factor but no TOTP (a passkey): the session's tokens, from one factor, and beside
+  them ``"mfa_token"`` and ``"methods": ["recovery"]``, an MFA token that only recovers the account
+  through a second channel (``api_mfa.recovery_only_token``);
+- with no second factor: the session's tokens alone, as ever.
 """
 from __future__ import annotations
 
@@ -19,7 +29,7 @@ from aalai_common.errors import Forbidden, ValidationFailed
 from aalai_common.ids import is_valid_id
 from aalai_common.uow import unit_of_work
 
-from .api_mfa import mfa_step
+from .api_mfa import mfa_step, recovery_only_token
 from .api_recovery import recovery_purpose
 from .factors import guard_factor_setup
 from .identity_client import DeviceInfo
@@ -114,7 +124,8 @@ def send_otp(body: SendBody, request: Request, ctx: RequestContext = access(Acce
 def verify_otp(body: VerifyBody, request: Request, ctx: RequestContext = access(AccessClass.PUBLIC)):
     """Sign in with a code sent for ``signin``; a destination with no account gets a registration token.
 
-    An account with a TOTP in use gets ``mfa_required`` and an MFA token instead of a session.
+    An account with a TOTP in use gets ``mfa_required`` and an MFA token instead of a session; one
+    holding a passkey but no TOTP gets its session and a recovery-only MFA token beside it.
     """
     state = request.app.state
     claim = _verified(request, ctx, body.otp_id, body.code, "signin", sign_in=True)
@@ -132,12 +143,16 @@ def verify_otp(body: VerifyBody, request: Request, ctx: RequestContext = access(
                       reason="account_unavailable", details={"method": METHOD})
         raise Forbidden("account_unavailable", "This account cannot sign in")
     # Someone with a TOTP in use is asked for it (or a recovery code) before any session.
+    first_factor = state.otp.index(claim.channel, claim.destination)
     asked = mfa_step(request, ctx, identity_id=held["identity_id"], method=METHOD, amr=OTP_AMR, device=body.device,
-                     delivery=body.refresh_delivery, first_factor=state.otp.index(claim.channel, claim.destination))
+                     delivery=body.refresh_delivery, first_factor=first_factor)
     if asked is not None:
         return asked
+    recovery = recovery_only_token(request, identity_id=held["identity_id"], method=METHOD, amr=OTP_AMR,
+                                   device=body.device, delivery=body.refresh_delivery, first_factor=first_factor)
     return signed_in(request, ctx, identity_id=held["identity_id"], amr=OTP_AMR, method=METHOD, device=body.device,
-                     delivery=body.refresh_delivery, action="auth.login.succeeded", warn_new_device=True)
+                     delivery=body.refresh_delivery, action="auth.login.succeeded", warn_new_device=True,
+                     extra=recovery)
 
 
 @router.post("/v1/users/register", status_code=201)

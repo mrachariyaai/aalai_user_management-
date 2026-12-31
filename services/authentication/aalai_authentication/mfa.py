@@ -4,9 +4,16 @@ An MFA token is 32 random bytes, base64url, given only to someone who has just p
 factor for an identity with a TOTP in use. The KV keeps its record for 300 s under the token's
 SHA-256, never the token: the identity, the first factor's method and ``amr``, the blind index of
 the destination the first factor proved (``otp.OtpStore.index``: account recovery asks for a
-different one), the refresh delivery its request asked for, and its device, encrypted (``aad`` =
-that hash) since a device token may be in it. Each record has its own ``mfc_`` id, which records
-name instead of the token.
+different one), the refresh delivery its request asked for, its ``methods``, and its device,
+encrypted (``aad`` = that hash) since a device token may be in it. Each record has its own ``mfc_``
+id, which records name instead of the token.
+
+``methods`` say how the token may be used. ``MFA_METHODS`` (``totp``, ``recovery_code``) complete
+the sign-in at ``/v1/auth/mfa/verify``; every MFA token also recovers the account through a second
+channel (``api_recovery``). A token with ``RECOVERY_ONLY`` (``recovery``) does that and nothing
+else: it is given beside the session of a sign-in by a code for someone who holds a second factor
+but no TOTP (a passkey), so that a person who lost their passkey can still recover the account and
+replace it. The MFA step refuses it as ``invalid_mfa_token``, before anything is counted.
 
 A token may be tried five times, counted by an atomic increment apart from its record, so
 parallel attempts never get more; the fifth failure deletes it. A right code works only for the
@@ -28,7 +35,10 @@ ID and the code. Case, hyphens and spaces do not matter when one is typed. A cod
 conditional update revokes it), and a new set revokes the codes left of the last. Each code keeps
 the session that made it: when the person adds their first second factor, the codes left that
 another session made are revoked (``end_codes_of_other_sessions``), since a token taken from a fresh
-session before then could have made them, and a code alone recovers the account.
+session before then could have made them, and a code alone recovers the account. The session that
+added that first second factor is kept on the factor's row (``session_id``): while it is new it may
+make recovery codes without MFA (``factors.guard_factor_setup``, ``setup_session``), for the
+person's own setup, and the codes it makes are its own, so that revocation keeps them.
 
 Without the KV no MFA step starts or ends, and no lock or count is skipped: 503
 ``mfa_store_unavailable``. Tokens and codes never reach logs, events, audit records or error
@@ -67,6 +77,8 @@ RECOVERY_CODES = 10
 RECOVERY_ALPHABET = "ABCDEFGHIJKLMNOPQRSTUVWXYZ234567"  # base32 (RFC 4648): 5 bits a character
 RECOVERY_CODE_CHARS = 10  # 50 bits
 LOCK_AFTER_FAILURES, FAILURE_WINDOW_S, LOCK_S = 10, 3600, 900  # a person's wrong codes, over all their tokens
+MFA_METHODS = ("totp", "recovery_code")  # how the MFA step is completed
+RECOVERY_ONLY = ("recovery",)  # the token only recovers the account, through a second channel
 
 
 class MfaKV(FailClosedKV):
@@ -90,6 +102,7 @@ class MfaChallenge:
     expires_at: float
     attempt: int = 0  # this attempt's number
     first_factor: str | None = None  # the blind index of the destination the first factor proved
+    methods: tuple[str, ...] = MFA_METHODS  # how it may be used: MFA_METHODS, or RECOVERY_ONLY
 
 
 class MfaRefused(AalaiError):
@@ -136,27 +149,32 @@ class MfaChallenges:
         self.max_attempts = max_attempts
 
     def issue(self, *, identity_id: str, method: str, amr: list[str], device: DeviceInfo | None,
-              delivery: str, first_factor: str | None = None) -> str:
+              delivery: str, first_factor: str | None = None, methods: tuple[str, ...] = MFA_METHODS) -> str:
         """A new MFA token for a sign-in by ``method`` (``amr``), on ``device``. Given only to its requester.
 
         ``first_factor``: the blind index of the destination a code proved, for a sign-in by one.
+        ``methods``: ``MFA_METHODS``, or ``RECOVERY_ONLY`` for a token that only recovers the account.
         """
         token = secrets.token_urlsafe(MFA_TOKEN_BYTES)
         key = token_hash(token)
         record = {"challenge_id": new_id("mfc"), "identity_id": identity_id, "method": method, "amr": list(amr),
                   "first_factor": first_factor, "delivery": delivery, "expires_at": self.clock() + self.ttl_s,
+                  "methods": list(methods),
                   "device": self.cipher.encrypt((device or DeviceInfo()).model_dump_json(), aad=key)}
         self.kv.set(f"mfa:{key}", json.dumps(record), self.ttl_s)
         return token
 
-    def attempt(self, token: str, *, device: DeviceInfo | None) -> MfaChallenge:
-        """Count one attempt at the challenge ``token`` stands for: the challenge, if it may be tried.
+    def attempt(self, token: str, *, device: DeviceInfo | None, method: str) -> MfaChallenge:
+        """Count one attempt at the challenge ``token`` stands for, by ``method``: the challenge, if it may be tried.
 
         ``device``, when given, must be the one the sign-in began on. ``MfaRefused``
-        (``invalid_mfa_token``) otherwise, and for a token unknown, expired, complete, or out of attempts;
-        ``MfaLocked`` while MFA is locked for the person, before anything is counted.
+        (``invalid_mfa_token``) otherwise, for a token unknown, expired, complete, or out of attempts, and
+        for one whose ``methods`` do not include ``method`` (a recovery-only token), before anything is
+        counted; ``MfaLocked`` while MFA is locked for the person, before anything is counted.
         """
         challenge = self.live(token)
+        if method not in challenge.methods:  # a recovery-only token completes no sign-in
+            raise invalid_mfa_token(challenge)
         wait = _held(self.kv, f"{_person(challenge)}:lock", self.clock())
         if wait:
             raise MfaLocked(wait, challenge)
@@ -210,7 +228,7 @@ class MfaChallenges:
         challenge = MfaChallenge(
             key=key, challenge_id=record["challenge_id"], identity_id=record["identity_id"], method=record["method"],
             amr=record["amr"], delivery=record["delivery"], expires_at=record["expires_at"],
-            first_factor=record.get("first_factor"),
+            first_factor=record.get("first_factor"), methods=tuple(record.get("methods", MFA_METHODS)),
             device=DeviceInfo.model_validate_json(self.cipher.decrypt(record["device"], aad=key)))
         if self.clock() >= challenge.expires_at:
             self.kv.delete(f"mfa:{key}")

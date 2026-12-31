@@ -1,12 +1,20 @@
 """Enrolling TOTP, recovery codes, and the MFA step that completes a sign-in by a code.
 
 A sign-in by a code for someone with a TOTP in use answers ``mfa_required`` and an MFA token
-instead of a session (``mfa_step``). ``POST /v1/auth/mfa/verify`` takes that token with a TOTP
-code or a recovery code, and makes the session for the device of the request that began the
-sign-in, in the refresh delivery it asked for unless this request asks for its own. Too many
-wrong codes for one person lock it for them: 429 ``mfa_locked`` (``mfa.MfaChallenges``).
+instead of a session (``mfa_step``): ``{"status": "mfa_required", "mfa_token", "methods": ["totp",
+"recovery_code"]}``. ``POST /v1/auth/mfa/verify`` takes that token with a TOTP code or a recovery
+code, and makes the session for the device of the request that began the sign-in, in the refresh
+delivery it asked for unless this request asks for its own. Too many wrong codes for one person
+lock it for them: 429 ``mfa_locked`` (``mfa.MfaChallenges``).
 
-Who may enrol, confirm or regenerate is decided by ``factors.guard_factor_setup``.
+For someone who holds a second factor but no TOTP (a passkey), a sign-in by a code gets its session,
+from one factor, and beside its tokens an MFA token for recovery only (``recovery_only_token``):
+``"mfa_token"`` and ``"methods": ["recovery"]``. It recovers the account through a second channel
+(``api_recovery``), as any MFA token does, and is refused here (``invalid_mfa_token``). Without it, a
+person who lost the phone that held their only passkey could neither manage factors nor recover.
+
+Who may enrol, confirm or regenerate is decided by ``factors.guard_factor_setup``: recovery codes
+also by the session that added the person's first second factor, while it is new.
 """
 from __future__ import annotations
 
@@ -23,17 +31,16 @@ from aalai_common.context import RequestContext
 from aalai_common.errors import Forbidden
 from aalai_common.uow import unit_of_work
 
-from .factors import guard_factor_setup, holds_second_factor
+from .factors import first_second_factor_session, guard_factor_setup, holds_second_factor
 from .identity_client import DeviceInfo
 from .logins import direct_user, signed_in
-from .mfa import MfaRefused, end_codes_of_other_sessions
+from .mfa import MFA_METHODS, RECOVERY_ONLY, MfaRefused, end_codes_of_other_sessions
 from .responses import NO_STORE
 from .sessions import record_login, utc
 from .totp import totp_enabled, totp_status
 
 router = APIRouter()
 
-MFA_METHODS = ["totp", "recovery_code"]
 MAX_CODE_LENGTH = 64  # far above a real code, typed with spaces
 
 
@@ -62,7 +69,25 @@ def mfa_step(request: Request, ctx: RequestContext, *, identity_id: str, method:
         token = state.mfa.issue(identity_id=identity_id, method=method, amr=amr, device=device, delivery=delivery,
                                 first_factor=first_factor)
         record_login(uow, identity_id=identity_id, method=method, result="mfa_required", now=utc(state.clock))
-    return JSONResponse({"status": "mfa_required", "mfa_token": token, "methods": MFA_METHODS}, headers=NO_STORE)
+    return JSONResponse({"status": "mfa_required", "mfa_token": token, "methods": list(MFA_METHODS)},
+                        headers=NO_STORE)
+
+
+def recovery_only_token(request: Request, *, identity_id: str, method: str, amr: list[str],
+                        device: DeviceInfo | None, delivery: str, first_factor: str | None) -> dict:
+    """For a sign-in by ``method`` that ``mfa_step`` let through: the fields beside its tokens.
+
+    ``{"mfa_token", "methods": ["recovery"]}`` if the person holds a second factor (a passkey, since no
+    TOTP is in use): an MFA token that only recovers the account through a second channel, as long-lived
+    and single-use as any. ``{}`` for everyone else, whose answer is as it always was.
+    """
+    state = request.app.state
+    with state.db.transaction() as conn:
+        if not holds_second_factor(conn, identity_id):
+            return {}
+    token = state.mfa.issue(identity_id=identity_id, method=method, amr=amr, device=device, delivery=delivery,
+                            first_factor=first_factor, methods=RECOVERY_ONLY)
+    return {"mfa_token": token, "methods": list(RECOVERY_ONLY)}
 
 
 @router.post("/v1/auth/totp/enroll", status_code=201)
@@ -89,7 +114,8 @@ def confirm_totp(body: CodeBody, request: Request, ctx: RequestContext = Depends
     with unit_of_work(state.db, ctx) as uow:
         guard_factor_setup(uow.conn, ctx.principal, now=now, max_age_s=state.settings.factor_setup_max_age_s)
         first = not holds_second_factor(uow.conn, ctx.principal.sub)  # as the guard's lock keeps it
-        authenticator_id = state.totp.confirm(uow.conn, ctx.principal.sub, body.code, now=now)
+        authenticator_id = state.totp.confirm(uow.conn, ctx.principal.sub, body.code, now=now,
+                                              session_id=first_second_factor_session(ctx.principal, first))
         uow.audit("auth.totp.confirmed", resource_type="authenticator", resource_id=authenticator_id)
         if first:
             end_codes_of_other_sessions(uow, ctx.principal, now=now)
@@ -98,11 +124,16 @@ def confirm_totp(body: CodeBody, request: Request, ctx: RequestContext = Depends
 
 @router.post("/v1/auth/recovery-codes", status_code=201)
 def generate_recovery_codes(request: Request, ctx: RequestContext = Depends(direct_user)):
-    """Ten new recovery codes, shown here only, in place of the codes left."""
+    """Ten new recovery codes, shown here only, in place of the codes left.
+
+    Once a second factor is held, by a multi-factor or recovery session, or by the session that added
+    the first second factor while it is new: the person's own setup, a first passkey and then its codes.
+    """
     state = request.app.state
     now = utc(state.clock)
     with unit_of_work(state.db, ctx) as uow:
-        guard_factor_setup(uow.conn, ctx.principal, now=now, max_age_s=state.settings.factor_setup_max_age_s)
+        guard_factor_setup(uow.conn, ctx.principal, now=now, max_age_s=state.settings.factor_setup_max_age_s,
+                           setup_session=True)
         first_id, codes = state.recovery_codes.generate(uow.conn, ctx.principal.sub, session_id=ctx.principal.sid,
                                                         now=now)
         uow.audit("auth.recovery_codes.generated", resource_type="authenticator", resource_id=first_id,
@@ -133,11 +164,14 @@ def _refused(request: Request, ctx: RequestContext, refused: MfaRefused, method:
 
 @router.post("/v1/auth/mfa/verify")
 def verify_mfa(body: MfaVerifyBody, request: Request, ctx: RequestContext = access(AccessClass.PUBLIC)):
-    """Complete a sign-in that asked for a second factor, with a TOTP code or a recovery code."""
+    """Complete a sign-in that asked for a second factor, with a TOTP code or a recovery code.
+
+    A recovery-only MFA token completes none: 400 ``invalid_mfa_token``, and no attempt is counted.
+    """
     state = request.app.state
     now = utc(state.clock)
     try:
-        challenge = state.mfa.attempt(body.mfa_token, device=body.device)
+        challenge = state.mfa.attempt(body.mfa_token, device=body.device, method=body.method)
         with unit_of_work(state.db, ctx) as uow:
             if not _second_factor(request, uow.conn, challenge.identity_id, body.method, body.code, now):
                 raise state.mfa.failed(challenge)
