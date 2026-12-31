@@ -74,10 +74,13 @@ def create(body: CreateIdentityBody, request: Request,
            ctx: RequestContext = access(AccessClass.INTERNAL,
                                         services=("authentication", "business-profile", "user-profile"))):
     """A new identity. user-profile creates a guardian's minor: a person with no identifier, so with no way to
-    sign in."""
-    if body.identifier and ctx.extra["caller"] != "authentication":
+    sign in. It may create nothing else."""
+    caller = ctx.extra["caller"]
+    if body.identifier and caller != "authentication":
         raise Forbidden("service_not_allowed",
                         "Only authentication may create an identity with an identifier")
+    if caller == "user-profile" and body.kind != "user":
+        raise Forbidden("service_not_allowed", "user-profile may create only user identities")
     if body.kind not in CREATABLE_KINDS:
         raise ValidationFailed("invalid_kind", "Only user and business identities can be created here")
     identifier = body.identifier

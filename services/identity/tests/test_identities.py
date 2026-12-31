@@ -113,6 +113,21 @@ def test_user_profile_may_create_a_user_identity_without_an_identifier(env):
     assert _rows(env, "select 1 from identity_credentials") == []
 
 
+@pytest.mark.parametrize("kind", ["business", "agent"])
+def test_user_profile_may_create_only_user_identities(env, kind):
+    """Least privilege: a minor is a person, so user-profile may mint people and nothing else."""
+    refused = env["client"].post("/internal/v1/identities", json={"kind": kind},
+                                 headers=env["service_auth"]("user-profile"))
+    assert refused.status_code == 403 and refused.json()["error"]["code"] == "service_not_allowed", refused.text
+    assert kind not in refused.json()["error"]["message"]
+    assert _rows(env, "select 1 from identities") == []
+    # Nothing but the platform's record of the refused request: no event and no domain audit.
+    assert [r.type for r in _rows(env, "select type from event_outbox")] == ["audit.recorded"]
+    [record] = _outbox(env, "audit.recorded")
+    assert (record["action"], record["result"], record["reason"]) == (
+        "http.POST /internal/v1/identities", "denied", "service_not_allowed")
+
+
 def test_internal_get_lists_verified_contact_types_without_values(env):
     c, svc = env["client"], env["service_auth"]("authentication")
 
