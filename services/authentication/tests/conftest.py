@@ -102,6 +102,9 @@ def env(pg, tmp_path):
     def service_auth(caller: str) -> dict:
         return {"Authorization": "Bearer " + ServiceSigner(caller, keys).token("authentication")}
 
-    return {"app": app, "client": client, "db": app.state.db, "kv": kv, "clock": clock, "now": now,
-            "identity": identity, "keys": keys, "settings": settings, "sign_in": sign_in,
-            "service_auth": service_auth}
+    yield {"app": app, "client": client, "db": app.state.db, "kv": kv, "clock": clock, "now": now,
+           "identity": identity, "keys": keys, "settings": settings, "sign_in": sign_in,
+           "service_auth": service_auth}
+    # Its pooled connections, closed now rather than whenever the app is collected: the test cluster's
+    # connection slots are shared by the whole run.
+    app.state.db.dispose()

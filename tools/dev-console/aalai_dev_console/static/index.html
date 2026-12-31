@@ -274,6 +274,39 @@
         </form>
       </section>
 
+      <section data-title="QR login">
+        <p class="hint">Plays both sides of a QR sign-in in this page: the browser that shows a QR code, and the
+          signed-in person who approves it on their phone. The QR code is shown as its text, the payload. The
+          browser's user agent is this console's own HTTP client.</p>
+        <form method="post" autocomplete="off" id="qr-create-form">
+          <h2>1. Browser: show a QR code</h2>
+          <p class="hint">POST /v1/auth/qr/session (gateway), signed in or not. The QR session lasts two minutes; its
+            poll secret is kept in page memory for step 3.</p>
+          <label>Application client ID (optional; blank for AALAI's own) <input name="client_id"></label>
+          <button>Show a QR code</button>
+          <p>QR session <code id="qr-session-id"></code></p>
+          <p>QR payload (the QR code's text)</p>
+          <pre id="qr-payload"></pre>
+          <button type="button" id="qr-use-payload">Paste it into step 2</button>
+        </form>
+        <form method="post" autocomplete="off" id="qr-answer-form">
+          <h2>2. Approver: inspect, then approve or deny</h2>
+          <p class="hint">Signed in only, as the person whose phone scanned the code. POST /v1/auth/qr/inspect shows
+            which app and browser ask, and from which IP; POST /v1/auth/qr/approve answers.</p>
+          <label>QR payload <textarea name="qr_payload" rows="4" required></textarea></label>
+          <button>Inspect</button>
+          <button type="button" id="qr-approve">Approve</button>
+          <button type="button" id="qr-deny">Deny</button>
+        </form>
+        <form method="post" autocomplete="off" id="qr-poll-form">
+          <h2>3. Browser: poll</h2>
+          <p class="hint">POST /v1/auth/qr/poll (gateway) with the poll secret: pending or denied until it is
+            approved, then the tokens, once. They are kept in page memory, in place of whoever was signed in, as
+            after any sign-in.</p>
+          <button>Poll</button>
+        </form>
+      </section>
+
       <section data-title="MFA" data-needs-sign-in>
         <p class="hint">TOTP is an optional second factor: once it is on, a sign-in with a code also asks for a TOTP
           code or a recovery code. Once you hold a second factor (TOTP or a passkey), changing any sign-in factor

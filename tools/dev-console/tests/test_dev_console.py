@@ -126,6 +126,20 @@ def test_mfa_tab_enrols_totp_and_sign_in_answers_the_mfa_step():
         assert used in script, used
 
 
+def test_qr_login_tab_plays_both_sides():
+    static = REPO_ROOT / "tools" / "dev-console" / "aalai_dev_console" / "static"
+    page, script = (static / "index.html").read_text(), (static / "app.js").read_text()
+    section = page[page.index('<section data-title="QR login">'):]
+    section = section[:section.index("</section>")]
+    # The browser's side shows the payload as text, the approver's side takes it pasted in.
+    for shown in ('id="qr-create-form"', 'id="qr-payload"', 'id="qr-poll-form"', 'id="qr-answer-form"',
+                  'name="qr_payload"', 'id="qr-approve"', 'id="qr-deny"'):
+        assert shown in section, shown
+    for used in ("/v1/auth/qr/session", "/v1/auth/qr/poll", "/v1/auth/qr/inspect", "/v1/auth/qr/approve",
+                 "qrSession.pollSecret", 'reply.body.status === "approved"'):  # its tokens: the page's sign-in
+        assert used in script, used
+
+
 def test_call_signs_a_service_token_as_the_chosen_caller(dev):
     upstream = Upstream()
     resp = call(console(dev, upstream), method="POST", path="/internal/v1/identifiers:lookup",

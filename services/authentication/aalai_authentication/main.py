@@ -17,12 +17,14 @@ from .api_mfa import router as mfa_router
 from .api_otp import dev_inbox_router
 from .api_otp import router as otp_router
 from .api_passkeys import router as passkeys_router
+from .api_qr import router as qr_router
 from .api_sessions import router as sessions_router
 from .identity_client import HttpIdentityClient, IdentityClient
 from .keys import TokenKeys
 from .mfa import MFA_DEVICE_KEY_LABEL, RECOVERY_CODE_KEY_LABEL, MfaChallenges, RecoveryCodes
 from .otp import CODE_KEY_LABEL, DESTINATION_KEY_LABEL, INDEX_KEY_LABEL, OtpStore, RegistrationTokens
 from .passkeys import Passkeys
+from .qr import QrSessions
 from .senders import INBOX_KEY_LABEL, DevInboxSender, OtpSender
 from .sessions import SessionSweeper, device_revoked_handler, utc
 from .settings import AuthSettings
@@ -61,7 +63,8 @@ def build_app(settings: AuthSettings, *, kv: KV | None = None, clock: Callable[[
     # This service checks its own tokens against its own keys, without fetching its JWKS over HTTP.
     verifier = TokenVerifier(settings.auth_issuer, PLATFORM_AUDIENCE, JwksCache(lambda: keys.jwks()), revocations)
     app = create_service(settings, title="AALAI Authentication",
-                         routers=[wellknown_router, sessions_router, otp_router, passkeys_router, mfa_router],
+                         routers=[wellknown_router, sessions_router, otp_router, passkeys_router, mfa_router,
+                                  qr_router],
                          event_handlers={"device.revoked": device_revoked_handler(revocations)},
                          subscriptions=["device.revoked"], background=[sweeper_loop], verifier=verifier,
                          kv=kv, version=__version__)
@@ -72,6 +75,7 @@ def build_app(settings: AuthSettings, *, kv: KV | None = None, clock: Callable[[
     app.state.issuer = TokenIssuer(keys, settings.auth_issuer, settings.access_token_ttl_s, clock)
     app.state.identity = identity or HttpIdentityClient(app.state.signer, app.state.directory)
     app.state.sweeper = SessionSweeper(app.state.db, revocations, settings, SERVICE_NAME)
+    app.state.qr = QrSessions(keys, ttl_s=settings.qr_ttl_s)  # in this service's database, beside sessions
     # One-time codes, passkey challenges and MFA tokens live in this service's own KV; only revocations
     # are shared.
     master = LocalKeyManager.load_or_create(settings.master_key_path)

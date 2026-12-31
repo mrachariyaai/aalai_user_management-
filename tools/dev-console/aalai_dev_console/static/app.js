@@ -15,6 +15,7 @@ const CONSOLE_DEVICE = { name: "AALAI Dev Console", platform: "web" };
 let consoleDeviceToken = null; // given at the first sign-in, so later ones come from a known device
 let registrationToken = null;
 let mfaToken = null; // between a code that asked for a second factor and the answer to it
+let qrSession = null; // the browser side's QR session ({id, pollSecret}), from showing the code to the poll
 
 const $ = (id) => document.getElementById(id);
 
@@ -557,6 +558,50 @@ function setUpPasskeys() {
   onSubmit("passkey-register-form", (fields) => registerPasskey(fields.name.value));
 }
 
+// QR login: the browser's side shows a QR code (as its text) and polls; the signed-in approver answers it.
+
+function endQrSession() {
+  qrSession = null;
+  $("qr-session-id").textContent = "";
+  $("qr-payload").textContent = "";
+}
+
+async function showQrCode(clientId) {
+  const reply = await makeCall(edge("/v1/auth/qr/session", clientId ? { client_id: clientId } : null));
+  if (!reply || reply.status !== 201) return;
+  qrSession = { id: reply.body.qr_session_id, pollSecret: reply.body.poll_secret };
+  $("qr-session-id").textContent = reply.body.qr_session_id;
+  $("qr-payload").textContent = reply.body.qr_payload;
+}
+
+async function pollQrSession() {
+  if (!qrSession) {
+    show("Not sent", "Show a QR code first (step 1)");
+    return;
+  }
+  const body = { qr_session_id: qrSession.id, poll_secret: qrSession.pollSecret };
+  const reply = await makeCall(edge("/v1/auth/qr/poll", body));
+  if (reply && reply.status === 200 && reply.body.status === "approved") {
+    endQrSession();
+    signedIn(reply.body);
+  } else if (reply && [404, 410].includes(reply.status)) {
+    endQrSession(); // expired or used up: a new QR code starts again
+  }
+}
+
+function setUpQrLogin() {
+  const answer = $("qr-answer-form").elements;
+  const payload = () => answer.qr_payload.value.trim();
+  onSubmit("qr-create-form", (fields) => showQrCode(fields.client_id.value.trim()));
+  $("qr-use-payload").addEventListener("click", () => { answer.qr_payload.value = $("qr-payload").textContent; });
+  onSubmit("qr-answer-form", () => makeCall(mine("POST", "/v1/auth/qr/inspect", { qr_payload: payload() })));
+  for (const [id, decision] of [["qr-approve", "approve"], ["qr-deny", "deny"]]) {
+    $(id).addEventListener("click",
+      () => makeCall(mine("POST", "/v1/auth/qr/approve", { qr_payload: payload(), decision })));
+  }
+  onSubmit("qr-poll-form", () => pollQrSession());
+}
+
 function setUpExamples() {
   const examples = [["mobile", "+91 98765 43210"], ["mobile", "09876543210"], ["mobile", "0091-98765-43210"],
                     ["email", "User@Example.COM "]];
@@ -588,5 +633,6 @@ setUpExamples();
 setUpKeyProof();
 setUpSignIn();
 setUpPasskeys();
+setUpQrLogin();
 $("check-health").addEventListener("click", checkHealth);
 setUpSelects().catch((error) => show("The console did not answer", String(error)));
