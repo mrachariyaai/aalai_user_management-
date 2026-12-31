@@ -10,7 +10,8 @@ from aalai_common.keys import FieldCipher, LocalKeyManager, blind_index
 from aalai_identity.repo import pseudonym
 
 MOBILE = "+91 98765 43210"
-MOBILE_SPELLINGS = [MOBILE, "09876543210", "9876543210", "0091-98765-43210"]
+MOBILE_SPELLINGS = [MOBILE, "09876543210", "9876543210", "0091-98765-43210",
+                    "+91 (0) 98765 43210", "0091 0 98765 43210"]  # the trunk 0 too
 EMAIL = "User@Example.COM "
 EMAIL_SPELLINGS = [EMAIL, "user@example.com"]
 SPELLINGS = [("mobile", MOBILE_SPELLINGS), ("email", EMAIL_SPELLINGS)]

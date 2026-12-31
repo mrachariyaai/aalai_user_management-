@@ -10,6 +10,11 @@ from aalai_common.identifiers import mask_identifier, normalize_identifier
     ("0091-98765-43210", "+919876543210"),
     (" (+91) 98765.43210 ", "+919876543210"),
     ("+1 415 555 0100", "+14155550100"),
+    # The trunk 0 written after +91 is one number, not a second identity.
+    ("+91 (0) 98765 43210", "+919876543210"),
+    ("+91 0 98765 43210", "+919876543210"),
+    ("+91-0-9876543210", "+919876543210"),
+    ("0091 0 98765 43210", "+919876543210"),
 ])
 def test_normalize_mobile_variants(value, expected):
     assert normalize_identifier("mobile", value) == expected
@@ -18,6 +23,9 @@ def test_normalize_mobile_variants(value, expected):
 @pytest.mark.parametrize("value", [
     "12345", "+0123456789", "abc", "", "5876543210", "+1234567890123456",
     "+91९८७६५४३२१०",  # non-ASCII digits would be a second spelling of one person
+    "+91 12345 67890",  # an Indian mobile number starts with 6 to 9
+    "+91 98765 4321",  # and has ten digits
+    "+91 98765 432100", "+91 0 0 98765 43210", "+91 (0) 12345 67890",
 ])
 def test_normalize_mobile_rejects(value):
     with pytest.raises(ValueError) as e:

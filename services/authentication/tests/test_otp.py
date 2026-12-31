@@ -21,6 +21,7 @@ from aalai_common.testing import TempRedis
 from fake_identity import FakeIdentity
 
 MOBILES = ["+91 98765 43210", "09876543210", "9876543210", "0091-98765-43210"]  # one number, four spellings
+TRUNK_ZERO = ["+91 (0) 98765 43210", "+91-0-9876543210"]  # and the same number with its trunk 0
 EMAILS = ["User@Example.COM ", "user@example.com"]  # one address
 CLIENT_IP, CLIENT_UA = "203.0.113.7", "TestPhone/1.0"
 ATTACKER, OTHER_IP = "198.51.100.66", "198.51.100.77"
@@ -337,7 +338,8 @@ def test_destination_spellings_share_limits_and_identity(env):
         otp_ids.append(resp.json()["otp_id"])
     _later(env, 31)
     assert _code(_send(env, MOBILES[3])) == "rate_limited"  # five sends for the number, however spelt
-    inboxes = [_inbox(env, spelling) for spelling in MOBILES]
+    assert _code(_send(env, TRUNK_ZERO[0])) == "rate_limited"
+    inboxes = [_inbox(env, spelling) for spelling in MOBILES + TRUNK_ZERO]
     assert len(inboxes[0]) == 5 and all(inbox == inboxes[0] for inbox in inboxes)
     signed_in = _verify(env, otp_ids[-1], inboxes[2][0]["code"])  # the newest code, read under another spelling
     assert _claims(signed_in.json()["access_token"])["sub"] == person
