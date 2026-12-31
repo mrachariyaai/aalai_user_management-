@@ -152,6 +152,48 @@ def test_response_streamed_back_with_upstream_headers(env):
     assert env["up"].seen[-1].content == b"payload"
 
 
+def test_non_ascii_request_header_is_relayed_not_500(env):
+    resp = env["client"].get("/v1/consents", headers=[(b"x-test", "é".encode())])
+    assert resp.status_code == 200, resp.text
+    assert dict(env["up"].seen[-1].headers.raw)[b"x-test"] == "é".encode()
+
+
+def _asgi_get(app, path: str) -> list[dict]:
+    """Call the app directly: the test client cannot receive non-ASCII response headers."""
+    import anyio
+
+    async def run():
+        sent, done, requested = [], anyio.Event(), []
+
+        async def receive():
+            if not requested:
+                requested.append(1)
+                return {"type": "http.request", "body": b"", "more_body": False}
+            await done.wait()  # the client stays connected until the response is complete
+            return {"type": "http.disconnect"}
+
+        async def send(message):
+            sent.append(message)
+            if message["type"] == "http.response.body" and not message.get("more_body"):
+                done.set()
+
+        await app({"type": "http", "asgi": {"version": "3.0"}, "http_version": "1.1", "method": "GET",
+                   "scheme": "http", "path": path, "raw_path": path.encode(), "query_string": b"",
+                   "headers": [(b"host", b"testserver")], "client": ("127.0.0.1", 50000),
+                   "server": ("testserver", 80), "root_path": ""}, receive, send)
+        return sent
+
+    return anyio.run(run)
+
+
+def test_non_ascii_response_header_is_relayed_not_500(env):
+    env["up"].behaviour["consent"] = lambda r: httpx.Response(
+        200, content=b"ok", headers=[(b"x-upstream-name", "Zoë".encode())])
+    start = next(m for m in _asgi_get(env["app"], "/v1/consents") if m["type"] == "http.response.start")
+    assert start["status"] == 200
+    assert dict(start["headers"])[b"x-upstream-name"] == "Zoë".encode()
+
+
 def test_upstream_down_503_envelope(env):
     def refuse(request):
         raise httpx.ConnectError("connection refused")

@@ -40,17 +40,33 @@ def _describe(exc: Exception) -> tuple[str, str]:
     return "delivery_failed", f"{type(exc).__name__}: {exc}"[:500]
 
 
+def _is_permanent(exc: Exception) -> bool:
+    """The subscriber refused this event (a 4xx), or is not a known service.
+
+    Outages - connection errors, timeouts, 5xx, 408 and 429 - are not permanent: they only
+    delay delivery (spec §5.7, no write is silent even while audit is down).
+    """
+    if isinstance(exc, KeyError):
+        return True
+    return isinstance(exc, AalaiError) and 400 <= exc.status < 500 and exc.status not in (408, 429)
+
+
 def _is_dead_letter_notice(event: CloudEvent) -> bool:
     return event.type == "audit.recorded" and event.data.get("action") == DEAD_LETTER_ACTION
 
 
 class Deliverer:
-    """Pushes due ``pending`` deliveries to ``<subscriber>/internal/v1/events``.
+    """Pushes due deliveries to ``<subscriber>/internal/v1/events``, per subscriber in order.
 
-    A failed attempt waits ``min(2**attempts, 600)`` seconds before the next. The 8th failure
-    marks the delivery ``dead`` and records an ``events.dead_lettered`` audit record through the
-    service's own outbox (except for a dead-letter notice itself, which is only logged, so an
-    unreachable audit service cannot cause an endless chain of notices).
+    - Order: each subscriber receives events in arrival order (``seq``). Only a subscriber's
+      oldest pending delivery is due, so an event waiting to be retried is never overtaken.
+    - Each delivery is its own short transaction (one HTTP post), and a failure stops only
+      that subscriber for this run, so a hung subscriber costs one timeout per run.
+    - A failed attempt waits ``min(2**attempts, 600)`` seconds. An outage only delays. A
+      refusal (4xx) dead-letters on the 8th attempt and records an ``events.dead_lettered``
+      audit record through the service's own outbox (except for a dead-letter notice itself,
+      which is only logged).
+    - An advisory lock per subscriber keeps two deliverers from interleaving one subscriber.
     """
 
     def __init__(self, db: Database, signer: ServiceSigner, directory: ServiceDirectory, *,
@@ -68,38 +84,59 @@ class Deliverer:
         return self._clients[subscriber]
 
     def run_once(self, limit: int = 50) -> int:
-        """Attempt up to ``limit`` due deliveries; returns how many were attempted."""
+        """Deliver up to ``limit`` due events per subscriber; returns how many were attempted."""
         now = self.clock()
         with self.db.transaction() as conn:
-            rows = conn.execute(text(
-                "select d.event_id, d.subscriber, d.attempts,"
+            subscribers = [r.subscriber for r in conn.execute(text(
+                "select subscriber from (select distinct on (subscriber) subscriber, next_attempt_at"
+                "   from deliveries where status = 'pending' order by subscriber, seq) heads"
+                " where next_attempt_at <= :now order by subscriber"), {"now": now})]
+        attempted = 0
+        for subscriber in subscribers:
+            for _ in range(limit):
+                outcome = self._deliver_head(subscriber, now)
+                if outcome is None:
+                    break
+                attempted += 1
+                if not outcome:
+                    break  # later events for this subscriber wait behind the failed one
+        return attempted
+
+    def _deliver_head(self, subscriber: str, now: datetime) -> bool | None:
+        """Attempt the subscriber's oldest pending delivery. None: nothing due (or busy)."""
+        with self.db.transaction() as conn:
+            if not conn.execute(text("select pg_try_advisory_xact_lock(hashtext('aalai.deliver.' || :s))"),
+                                {"s": subscriber}).scalar():
+                return None
+            row = conn.execute(text(
+                "select d.event_id, d.subscriber, d.attempts, d.next_attempt_at,"
                 "       e.type, e.source, e.subject, e.tenant_id, e.time, e.data"
                 " from deliveries d join events e on e.id = d.event_id"
-                " where d.status = 'pending' and d.next_attempt_at <= :now"
-                " order by e.received_at, d.event_id limit :n for update of d skip locked"),
-                {"now": now, "n": limit}).all()
-            for row in rows:
-                event = CloudEvent(id=row.event_id, type=row.type, source=row.source,
-                                   subject=row.subject, tenantid=row.tenant_id, time=row.time,
-                                   data=row.data)
-                try:
-                    self._client(row.subscriber).post("/internal/v1/events",
-                                                      json={"event": event.model_dump(mode="json")})
-                except Exception as exc:
-                    self._failed(conn, row, event, exc, now)
-                else:
-                    conn.execute(text(
-                        "update deliveries set status = 'delivered', delivered_at = :now,"
-                        " attempts = attempts + 1, last_error = null"
-                        " where event_id = :e and subscriber = :s"),
-                        {"now": now, "e": row.event_id, "s": row.subscriber})
-        return len(rows)
+                " where d.subscriber = :s and d.status = 'pending'"
+                " order by d.seq limit 1 for update of d"), {"s": subscriber}).first()
+            if row is None or row.next_attempt_at > now:
+                return None
+            event = CloudEvent(id=row.event_id, type=row.type, source=row.source,
+                               subject=row.subject, tenantid=row.tenant_id, time=row.time,
+                               data=row.data)
+            try:
+                self._client(subscriber).post("/internal/v1/events",
+                                              json={"event": event.model_dump(mode="json")})
+            except Exception as exc:
+                self._failed(conn, row, event, exc, now)
+                return False
+            conn.execute(text(
+                "update deliveries set status = 'delivered', delivered_at = :now,"
+                " attempts = attempts + 1, last_error = null"
+                " where event_id = :e and subscriber = :s"),
+                {"now": now, "e": row.event_id, "s": subscriber})
+            return True
 
     def _failed(self, conn: Connection, row, event: CloudEvent, exc: Exception, now: datetime) -> None:
         reason, error = _describe(exc)
         attempts = row.attempts + 1
         key = {"e": row.event_id, "s": row.subscriber, "a": attempts, "err": error}
-        if attempts < MAX_ATTEMPTS:
+        if attempts < MAX_ATTEMPTS or not _is_permanent(exc):
             conn.execute(text(
                 "update deliveries set attempts = :a, last_error = :err, next_attempt_at = :next"
                 " where event_id = :e and subscriber = :s"),

@@ -6,6 +6,7 @@ import logging
 from fastapi import FastAPI, Request
 from fastapi.exceptions import RequestValidationError
 from fastapi.responses import JSONResponse
+from sqlalchemy.exc import DataError
 from starlette.exceptions import HTTPException as StarletteHTTPException
 
 log = logging.getLogger("aalai.errors")
@@ -91,6 +92,15 @@ def install_error_handlers(app: FastAPI) -> None:
         code = {404: "not_found", 405: "method_not_allowed"}.get(exc.status_code, "http_error")
         return JSONResponse(error_body(code, str(exc.detail), None, _request_id(request)),
                             status_code=exc.status_code)
+
+    @app.exception_handler(DataError)
+    async def _data(request: Request, exc: DataError):
+        # e.g. a NUL character, which PostgreSQL text and jsonb cannot hold: the client's input,
+        # not a server fault. The transaction has rolled back, so nothing was written.
+        log.warning("database rejected request data: %s", type(exc.orig).__name__,
+                    extra={"request_id": _request_id(request)})
+        return JSONResponse(error_body("invalid_input", "The request contains values that cannot be stored",
+                                       None, _request_id(request)), status_code=422)
 
     @app.exception_handler(Exception)
     async def _unhandled(request: Request, exc: Exception):

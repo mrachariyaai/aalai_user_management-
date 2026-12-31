@@ -13,9 +13,15 @@ class Database:
         self.url = url
         self.engine = create_engine(url, pool_pre_ping=True, pool_size=pool_size, max_overflow=10)
 
+    def transaction(self, *, tenant_id: str | None = None):
+        """A transaction scoped to ``tenant_id`` (or to no tenant: tenant tables show zero rows).
+
+        Cross-tenant platform scope is not available here; see ``uow.platform_unit_of_work``.
+        """
+        return self._transaction(tenant_id, platform_scope=False)
+
     @contextmanager
-    def transaction(self, *, tenant_id: str | None = None,
-                    platform_scope: bool = False) -> Iterator[Connection]:
+    def _transaction(self, tenant_id: str | None, *, platform_scope: bool) -> Iterator[Connection]:
         with self.engine.begin() as conn:
             if tenant_id is not None:
                 conn.execute(text("select set_config('app.tenant_id', :t, true)"), {"t": tenant_id})

@@ -4,6 +4,8 @@ from __future__ import annotations
 import json
 import logging
 
+from starlette.concurrency import run_in_threadpool
+
 from .db import Database
 from .outbox import write_event
 from .audit import audit_event
@@ -16,7 +18,9 @@ AUTH_PREFIXES = ("/v1/auth", "/v1/oauth")
 
 def _should_audit(method: str, path: str, status: int) -> bool:
     if path.startswith("/internal/"):
-        return False  # service-to-service; handlers audit domain actions explicitly
+        # Service-to-service: handlers audit their domain actions; denials are always recorded.
+        # (Successful audit.recorded deliveries are never request-audited, so no loop.)
+        return status in (401, 403)
     return method in MUTATING or path.startswith(AUTH_PREFIXES) or status in (401, 403)
 
 
@@ -43,9 +47,10 @@ class RequestAuditMiddleware:
             await self.app(scope, receive, send_wrapper)
         except Exception:
             captured["status"] = 500
-            self._record(scope, captured)
+            await run_in_threadpool(self._record, scope, captured)
             raise
-        self._record(scope, captured)
+        # A blocking database write: never on the event loop.
+        await run_in_threadpool(self._record, scope, captured)
 
     def _record(self, scope, captured) -> None:
         ctx = scope.get("state", {}).get("ctx")
@@ -60,10 +65,12 @@ class RequestAuditMiddleware:
                 reason = f"http_{status}"
         result = "success" if status < 400 else ("denied" if status in (401, 403) else "error")
         route = scope.get("route")
-        template = getattr(route, "path", path)
+        # Never the raw path: it is client text (possibly personal data) in an append-only log.
+        template = getattr(route, "path", None) or "unmatched"
+        details = {"status": status}
         try:
             record = build_audit_record(ctx, f"http.{method} {template}", result=result, reason=reason,
-                                        details={"status": status})
+                                        details=details)
             db: Database = self.get_db()
             with db.transaction() as conn:
                 write_event(conn, audit_event(record))

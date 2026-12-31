@@ -9,29 +9,31 @@ from starlette.responses import StreamingResponse
 from aalai_common.errors import AalaiError, ServiceUnavailable
 from aalai_common.http import traceparent
 
-HOP_BY_HOP = {"connection", "keep-alive", "proxy-authenticate", "proxy-authorization", "te",
-              "trailer", "trailers", "transfer-encoding", "upgrade"}
+# Header names and values are handled as raw bytes end to end: decoding them as text would
+# turn a client's (or an upstream's) non-ASCII byte into a 500.
+HOP_BY_HOP = {b"connection", b"keep-alive", b"proxy-authenticate", b"proxy-authorization", b"te",
+              b"trailer", b"trailers", b"transfer-encoding", b"upgrade"}
 # Set by the gateway itself; a client's own values are never passed on.
-GATEWAY_SET = {"host", "content-length", "x-request-id", "traceparent", "x-forwarded-for",
-               "x-forwarded-host", "x-forwarded-proto", "forwarded", "x-real-ip"}
-SPOOFABLE_PREFIXES = ("x-aalai-service", "x-aalai-internal")
-RESPONSE_DROP = HOP_BY_HOP | {"x-request-id"}  # the context middleware sets the gateway's own
+GATEWAY_SET = {b"host", b"content-length", b"x-request-id", b"traceparent", b"x-forwarded-for",
+               b"x-forwarded-host", b"x-forwarded-proto", b"forwarded", b"x-real-ip"}
+SPOOFABLE_PREFIXES = (b"x-aalai-service", b"x-aalai-internal")
+RESPONSE_DROP = HOP_BY_HOP | {b"x-request-id"}  # the context middleware sets the gateway's own
 
 
-def _connection_tokens(headers: list[tuple[str, str]]) -> set[str]:
-    return {t.strip().lower() for k, v in headers if k == "connection" for t in v.split(",") if t.strip()}
+def _connection_tokens(headers: list[tuple[bytes, bytes]]) -> set[bytes]:
+    return {t.strip().lower() for k, v in headers if k == b"connection" for t in v.split(b",") if t.strip()}
 
 
 def upstream_request_headers(raw: list[tuple[bytes, bytes]], *, request_id: str, trace_id: str,
-                             client_ip: str | None) -> list[tuple[str, str]]:
-    headers = [(k.decode("latin-1").lower(), v.decode("latin-1")) for k, v in raw]
+                             client_ip: str | None) -> list[tuple[bytes, bytes]]:
+    headers = [(k.lower(), v) for k, v in raw]
     named = _connection_tokens(headers)
     out = [(k, v) for k, v in headers
            if k not in HOP_BY_HOP and k not in GATEWAY_SET and k not in named
            and not k.startswith(SPOOFABLE_PREFIXES)]
-    out += [("x-request-id", request_id), ("traceparent", traceparent(trace_id))]
+    out += [(b"x-request-id", request_id.encode()), (b"traceparent", traceparent(trace_id).encode())]
     if client_ip:
-        out.append(("x-forwarded-for", client_ip))
+        out.append((b"x-forwarded-for", client_ip.encode()))
     return out
 
 
@@ -65,9 +67,8 @@ async def forward(request: Request, service: str, base_url: str, http: httpx.Asy
     except httpx.TransportError as e:
         raise ServiceUnavailable("service_unavailable", f"{service} is unavailable",
                                  details={"service": service}) from e
-    headers = [(k, v) for k, v in resp.headers.multi_items() if k.lower() not in RESPONSE_DROP]
-    named = _connection_tokens([(k.lower(), v) for k, v in resp.headers.multi_items()])
+    raw = [(k.lower(), v) for k, v in resp.headers.raw]
+    named = _connection_tokens(raw)
     out = StreamingResponse(_body(resp), status_code=resp.status_code, background=BackgroundTask(resp.aclose))
-    out.raw_headers = [(k.lower().encode("latin-1"), v.encode("latin-1")) for k, v in headers
-                       if k.lower() not in named]
+    out.raw_headers = [(k, v) for k, v in raw if k not in RESPONSE_DROP and k not in named]
     return out

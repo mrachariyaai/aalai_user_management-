@@ -3,7 +3,7 @@ import time
 import jwt
 import pytest
 
-from aalai_common.errors import Unauthorized
+from aalai_common.errors import ServiceUnavailable, Unauthorized
 from aalai_common.kv import MemoryKV
 from aalai_common.testing import TestIssuer
 from aalai_common.tokens import JwksCache, SessionRevocations, TokenVerifier
@@ -60,6 +60,19 @@ def test_revoked_session_rejected(issuer):
     assert e.value.code == "session_revoked"
 
 
+class FakeClock:
+    def __init__(self):
+        self.t = 1000.0
+
+    def __call__(self):
+        return self.t
+
+
+def _verifier(fetch, clock, ttl_s=300):
+    cache = JwksCache(fetch, ttl_s=ttl_s, refetch_interval_s=30, clock=clock)
+    return TokenVerifier("http://test.aalai", "aalai-platform", cache, SessionRevocations(MemoryKV()))
+
+
 def test_unknown_kid_triggers_single_refetch(issuer):
     calls = []
     other = TestIssuer()
@@ -68,16 +81,62 @@ def test_unknown_kid_triggers_single_refetch(issuer):
         calls.append(1)
         return issuer.jwks() if len(calls) == 1 else {"keys": issuer.jwks()["keys"] + other.jwks()["keys"]}
 
-    cache = JwksCache(fetch, ttl_s=300)
-    verifier = TokenVerifier("http://test.aalai", "aalai-platform", cache, SessionRevocations(MemoryKV()))
+    clock = FakeClock()
+    verifier = _verifier(fetch, clock)
     verifier.verify(issuer.token("usr_A"))
     assert len(calls) == 1
+    clock.t += 31
     verifier.verify(other.token("usr_B"))  # rotated key: one refetch finds it
     assert len(calls) == 2
+    clock.t += 31
     stranger = TestIssuer()
     with pytest.raises(Unauthorized):
         verifier.verify(stranger.token("usr_C"))
     assert len(calls) == 3
+
+
+def test_unknown_kid_refetch_is_throttled(issuer):
+    calls = []
+
+    def fetch():
+        calls.append(1)
+        return issuer.jwks()
+
+    clock = FakeClock()
+    verifier = _verifier(fetch, clock)
+    verifier.verify(issuer.token("usr_A"))
+    clock.t += 31
+    stranger = TestIssuer()
+    for _ in range(10):
+        with pytest.raises(Unauthorized) as e:
+            verifier.verify(stranger.token("usr_C"))
+        assert e.value.code == "unknown_key"
+    assert len(calls) == 2  # the first load, then at most one refetch per 30 s
+
+
+def test_jwks_serves_stale_keys_when_refresh_fails(issuer):
+    state = {"up": True}
+
+    def fetch():
+        if not state["up"]:
+            raise ConnectionError("authentication unreachable")
+        return issuer.jwks()
+
+    clock = FakeClock()
+    verifier = _verifier(fetch, clock, ttl_s=300)
+    verifier.verify(issuer.token("usr_A"))
+    state["up"] = False
+    clock.t += 301  # cache expired, refresh fails
+    assert verifier.verify(issuer.token("usr_A")).sub == "usr_A"
+
+
+def test_jwks_unavailable_without_any_keys_is_503(issuer):
+    def fetch():
+        raise ConnectionError("authentication unreachable")
+
+    with pytest.raises(ServiceUnavailable) as e:
+        _verifier(fetch, FakeClock()).verify(issuer.token("usr_A"))
+    assert (e.value.status, e.value.code) == (503, "auth_keys_unavailable")
 
 
 def test_missing_sub_rejected(issuer):

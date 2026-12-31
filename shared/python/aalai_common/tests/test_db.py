@@ -2,6 +2,9 @@ import pytest
 from sqlalchemy import text
 from sqlalchemy.exc import DBAPIError
 
+from aalai_common.context import RequestContext
+from aalai_common.tokens import Principal
+from aalai_common.uow import platform_unit_of_work
 from aalai_common.db import Database
 from aalai_common.migrate import apply_migrations, ensure_database
 from aalai_common.testing import fresh_database
@@ -31,7 +34,8 @@ def test_temp_cluster_is_not_shared_server(pg):
 
 def test_migrations_apply_once(pg, mig_dir):
     url = pg.create_database()
-    assert apply_migrations(url, [mig_dir]) == ["common:0000_common", "probe:0001_things"]
+    assert apply_migrations(url, [mig_dir]) == ["common:0000_common", "common:0001_outbox_rejected",
+                                             "probe:0001_things"]
     assert apply_migrations(url, [mig_dir]) == []
 
 
@@ -77,8 +81,11 @@ def test_forced_rls_blocks_without_tenant(pg, mig_dir):
         assert c.execute(text(count)).scalar() == 0
     with db.transaction(tenant_id="ten_A") as c:
         assert sorted(r[0] for r in c.execute(text("select v from things"))) == ["a1", "a2"]
-    with db.transaction(platform_scope=True) as c:
-        assert c.execute(text(count)).scalar() == 3
+    admin = RequestContext.system("probe")
+    admin.principal = Principal(sub="usr_ADMIN")
+    admin.extra["platform_admin"] = True  # set by a PLATFORM route after its admin check
+    with platform_unit_of_work(db, admin, purpose="rls test") as uow:
+        assert uow.conn.execute(text(count)).scalar() == 3
     with pytest.raises(DBAPIError):
         with db.transaction(tenant_id="ten_A") as c:
             c.execute(text("insert into things (tenant_id, v) values ('ten_B', 'sneaky')"))

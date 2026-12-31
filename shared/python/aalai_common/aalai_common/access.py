@@ -100,9 +100,9 @@ class _AccessDep:
             if not token:
                 raise Unauthorized("unauthenticated", "Service token required")
             caller = request.app.state.service_verifier.verify(token)
+            ctx.extra["caller"] = caller  # verified; recorded even if this caller is refused
             if self.services and caller not in self.services:
                 raise Forbidden("service_not_allowed", f"Service {caller!r} may not call this endpoint")
-            ctx.extra["caller"] = caller
             return ctx
         if not token:
             raise Unauthorized("unauthenticated", "Sign-in required")
@@ -111,10 +111,11 @@ class _AccessDep:
             tenant = request.headers.get(TENANT_HEADER)
             if not tenant or not is_valid_id(tenant, "ten"):
                 raise AalaiError("tenant_required", "A valid X-AALAI-Tenant header is required", status=400)
+            ctx.tenant_id = tenant  # set first, so a denial is recorded against the targeted tenant
             self._decide(request, ctx.principal, tenant)
-            ctx.tenant_id = tenant
         elif self.cls is AccessClass.PLATFORM:
             self._decide(request, ctx.principal, None)
+            ctx.extra["platform_admin"] = True  # the only key to uow.platform_unit_of_work
         return ctx
 
     def _decide(self, request: Request, principal: Principal, tenant: str | None) -> None:

@@ -2,6 +2,7 @@
 from __future__ import annotations
 
 import json
+import logging
 import threading
 import time
 from typing import Callable, Literal
@@ -10,8 +11,10 @@ import jwt
 from jwt.algorithms import ECAlgorithm
 from pydantic import BaseModel
 
-from .errors import Unauthorized
+from .errors import ServiceUnavailable, Unauthorized
 from .kv import KV
+
+log = logging.getLogger("aalai.tokens")
 
 
 class Principal(BaseModel):
@@ -40,25 +43,48 @@ class SessionRevocations:
 
 
 class JwksCache:
-    def __init__(self, fetch: Callable[[], dict], ttl_s: int = 300):
+    """Signing keys of the authentication service, cached for ``ttl_s``.
+
+    A failed refresh keeps serving the keys already held (503 only when there are none). A
+    refetch (for an expired cache or an unknown ``kid``) happens at most once per
+    ``refetch_interval_s``, so unknown-kid tokens cannot make every request wait on a fetch.
+    """
+
+    def __init__(self, fetch: Callable[[], dict], ttl_s: int = 300, refetch_interval_s: float = 30,
+                 clock: Callable[[], float] = time.monotonic):
         self._fetch = fetch
         self._ttl = ttl_s
+        self._refetch = refetch_interval_s
+        self._clock = clock
         self._keys: dict[str, object] = {}
-        self._at = 0.0
+        self._loaded_at: float | None = None
+        self._tried_at: float | None = None
         self._lock = threading.Lock()
 
-    def _load(self) -> None:
-        jwks = self._fetch()
-        self._keys = {k["kid"]: ECAlgorithm.from_jwk(json.dumps(k)) for k in jwks.get("keys", [])
-                      if k.get("kty") == "EC" and "kid" in k}
-        self._at = time.monotonic()
+    def _may_fetch(self) -> bool:
+        return self._tried_at is None or self._clock() - self._tried_at >= self._refetch
+
+    def _refresh(self) -> None:
+        self._tried_at = self._clock()
+        try:
+            jwks = self._fetch()
+            keys = {k["kid"]: ECAlgorithm.from_jwk(json.dumps(k)) for k in jwks.get("keys", [])
+                    if k.get("kty") == "EC" and "kid" in k}
+        except Exception as e:
+            log.warning("JWKS refresh failed (%s); %s", type(e).__name__,
+                        "serving cached keys" if self._keys else "no keys held")
+            return
+        self._keys, self._loaded_at = keys, self._tried_at
 
     def key(self, kid: str):
         with self._lock:
-            if not self._keys or time.monotonic() - self._at > self._ttl:
-                self._load()
-            if kid not in self._keys:
-                self._load()  # key rotation: refetch once
+            expired = self._loaded_at is None or self._clock() - self._loaded_at > self._ttl
+            if expired and self._may_fetch():
+                self._refresh()
+            if kid not in self._keys and self._may_fetch():
+                self._refresh()  # key rotation: refetch, at most once per interval
+            if not self._keys:
+                raise ServiceUnavailable("auth_keys_unavailable", "Token keys cannot be loaded right now")
             if kid not in self._keys:
                 raise Unauthorized("unknown_key", "Token signed by an unknown key")
             return self._keys[kid]

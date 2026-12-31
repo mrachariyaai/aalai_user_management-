@@ -1,4 +1,5 @@
 import json
+import threading
 
 import pytest
 from fastapi import APIRouter, FastAPI
@@ -16,7 +17,7 @@ from aalai_common.kv import MemoryKV
 from aalai_common.migrate import apply_migrations
 from aalai_common.service_auth import ServiceSigner, generate_service_keys
 from aalai_common.testing import CapturingPublisher, TestIssuer
-from aalai_common.uow import unit_of_work
+from aalai_common.uow import platform_unit_of_work, unit_of_work
 
 TEN_A = "ten_01JAAAAAAAAAAAAAAAAAAAAAAA"
 TEN_B = "ten_01JBBBBBBBBBBBBBBBBBBBBBBB"
@@ -24,6 +25,10 @@ TEN_B = "ten_01JBBBBBBBBBBBBBBBBBBBBBBB"
 
 class Body(BaseModel):
     name_of_thing: str
+
+
+class Marker(BaseModel):
+    marker: str
 
 
 def _router():
@@ -59,6 +64,35 @@ def _router():
     @r.post("/v1/probe/conflict")
     def conflict(ctx: RequestContext = access(AccessClass.PUBLIC)):
         raise Conflict("already_exists", "Thing exists")
+
+    @r.post("/v1/probe/marker")
+    def marker(body: Marker, ctx: RequestContext = access(AccessClass.PUBLIC)):
+        with unit_of_work(_state["app"].state.db, ctx) as uow:
+            uow.audit("probe.marked", details={"marker": body.marker})
+        return {"ok": True}
+
+    @r.post("/v1/probe/store-text")
+    def store_text(body: Marker, ctx: RequestContext = access(AccessClass.PUBLIC)):
+        with unit_of_work(_state["app"].state.db, ctx) as uow:
+            uow.conn.execute(text("select cast(:v as text)"), {"v": body.marker})
+        return {"ok": True}
+
+    @r.post("/v1/probe/async-plain")
+    async def async_plain(ctx: RequestContext = access(AccessClass.PUBLIC)):
+        _state["loop_thread"] = threading.get_ident()
+        return {"ok": True}
+
+    @r.get("/v1/probe/platform-count")
+    def platform_count(ctx: RequestContext = access(AccessClass.PLATFORM, "platform.probe.read")):
+        with platform_unit_of_work(_state["app"].state.db, ctx, purpose="probe count") as uow:
+            n = uow.conn.execute(text("select count(*) from event_outbox")).scalar()
+        return {"n": n}
+
+    @r.get("/v1/probe/self-tries-platform")
+    def self_tries_platform(ctx: RequestContext = access(AccessClass.SELF)):
+        with platform_unit_of_work(_state["app"].state.db, ctx, purpose="sneaky"):
+            pass
+        return {"ok": True}
 
     @r.post("/internal/v1/probe")
     def internal(ctx: RequestContext = access(AccessClass.INTERNAL, services=("events",))):
@@ -250,7 +284,11 @@ def test_internal_requires_service_token(env):
     assert c.post("/internal/v1/probe", headers=good).json() == {"caller": "events"}
     other = {"Authorization": "Bearer " + ServiceSigner("audit", env["keys"]).token("probe")}
     assert c.post("/internal/v1/probe", headers=other).status_code == 403
-    assert _audits(env) == []  # internal calls are not request-audited
+    # successful internal calls are audited by their handlers; denials always by the middleware
+    audits = _audits(env)
+    assert [(a["result"], a["reason"]) for a in audits] == [("denied", "unauthenticated"),
+                                                           ("denied", "service_not_allowed")]
+    assert (audits[1]["actor_id"], audits[1]["actor_type"]) == ("audit", "service")
 
 
 def test_subscriber_is_idempotent(env):
@@ -313,3 +351,58 @@ def test_load_settings_takes_port_from_directory(tmp_path, monkeypatch):
     assert (s.service_name, s.port, s.host) == ("events", 9111, "127.0.0.1")
     monkeypatch.setenv("AALAI_PORT", "9500")
     assert load_settings("events").port == 9500
+
+
+@pytest.mark.parametrize("path", ["/v1/probe/marker", "/v1/probe/store-text"])
+def test_nul_character_is_422_not_500(env, path):
+    r = env["client"].post(path, json={"marker": "a\u0000b"})
+    assert r.status_code == 422, r.text
+    assert r.json()["error"]["code"] == "invalid_input"
+    assert [a["reason"] for a in _audits(env)] == ["invalid_input"]
+
+
+def test_unmatched_route_audit_never_records_the_raw_path(env):
+    assert env["client"].post("/v1/probe/lookup/john.doe@example.com").status_code == 404
+    (a,) = _audits(env)
+    assert a["action"] == "http.POST unmatched"
+    assert "john.doe" not in json.dumps(a)
+
+
+def test_request_audit_is_written_off_the_event_loop(env, monkeypatch):
+    import aalai_common.audit_middleware as mw
+
+    writer_threads = []
+    original = mw.write_event
+
+    def spy(conn, event):
+        writer_threads.append(threading.get_ident())
+        return original(conn, event)
+
+    monkeypatch.setattr(mw, "write_event", spy)
+    assert env["client"].post("/v1/probe/async-plain").status_code == 200
+    assert len(writer_threads) == 1
+    assert writer_threads[0] != _state["loop_thread"]
+
+
+def test_tenant_denial_is_recorded_against_the_targeted_tenant(env):
+    r = env["client"].get("/v1/probe/tenant", headers={**_auth(env, "usr_ALICE"), "X-AALAI-Tenant": TEN_B})
+    assert r.status_code == 403
+    (a,) = _audits(env)
+    assert (a["result"], a["tenant_id"]) == ("denied", TEN_B)
+
+
+def test_platform_scope_only_in_platform_routes_and_always_audited(env):
+    r = env["client"].get("/v1/probe/platform-count", headers=_auth(env, "usr_ADMIN"))
+    assert r.status_code == 200, r.text
+    (a,) = _audits(env)
+    assert (a["action"], a["actor_id"], a["details"]) == ("platform.scope.used", "usr_ADMIN",
+                                                         {"purpose": "probe count"})
+    r = env["client"].get("/v1/probe/self-tries-platform", headers=_auth(env, "usr_ALICE"))
+    assert r.status_code == 403
+    assert r.json()["error"]["code"] == "platform_scope_denied"
+
+
+def test_database_transaction_cannot_open_platform_scope(env):
+    with pytest.raises(TypeError):
+        with env["db"].transaction(platform_scope=True):
+            pass

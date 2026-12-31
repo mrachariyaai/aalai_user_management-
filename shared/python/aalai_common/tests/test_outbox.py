@@ -125,3 +125,54 @@ def test_background_loop_survives_exceptions():
     time.sleep(0.1)
     loop.stop()
     assert len(calls) >= 3
+
+
+class RejectingPublisher:
+    """Rejects (like the broker's 422/413) any batch holding a poison event, or any batch > max_n."""
+
+    def __init__(self, status=422, max_n=None):
+        self.events, self.status, self.max_n = [], status, max_n
+
+    def __call__(self, events):
+        from aalai_common.errors import AalaiError
+
+        if any(e.data.get("poison") for e in events) or (self.max_n and len(events) > self.max_n):
+            raise AalaiError("rejected", "rejected (test)", status=self.status)
+        self.events.extend(events)
+
+
+def test_rejected_event_does_not_block_the_outbox(db):
+    with db.transaction() as c:
+        for i in range(5):
+            write_event(c, make_event("probe", "t.event", {"i": i, "poison": i == 2}))
+    pub = RejectingPublisher(status=422)
+    relay = OutboxRelay(db, pub)
+    assert relay.run_once() == 4
+    assert [e.data["i"] for e in pub.events] == [0, 1, 3, 4]
+    with db.transaction() as c:
+        row = c.execute(text("select published_at, rejected_at, last_error from event_outbox"
+                             " where data->>'i' = '2'")).one()
+    assert row.published_at is None and row.rejected_at is not None and "rejected" in row.last_error
+    assert relay.run_once() == 0  # the rejected event is parked, not retried forever
+
+
+def test_batch_too_large_falls_back_to_single_events(db):
+    _write(db, 4)
+    pub = RejectingPublisher(status=413, max_n=1)
+    assert OutboxRelay(db, pub).run_once() == 4
+    assert [e.data["i"] for e in pub.events] == [0, 1, 2, 3]
+
+
+def test_auth_failure_keeps_every_event(db):
+    """A 401/403 is a configuration problem, not a poison event: nothing may be discarded."""
+    from aalai_common.errors import AalaiError
+
+    _write(db, 3)
+
+    def unauthorized(events):
+        raise AalaiError("unauthenticated", "bad service key", status=401)
+
+    assert OutboxRelay(db, unauthorized).run_once() == 0
+    assert [(r[1], r[2]) for r in _outbox(db)] == [(False, 1)] * 3
+    with db.transaction() as c:
+        assert c.execute(text("select count(*) from event_outbox where rejected_at is not null")).scalar() == 0

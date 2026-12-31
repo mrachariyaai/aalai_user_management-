@@ -9,6 +9,7 @@ from sqlalchemy.engine import Connection
 from .audit import AuditRecord, audit_event
 from .context import RequestContext
 from .db import Database
+from .errors import Forbidden
 from .events import make_event
 from .outbox import write_event
 
@@ -42,6 +43,8 @@ def build_audit_record(ctx: RequestContext, action: str, **kw) -> AuditRecord:
         actor_id, actor_type, behalf = p.sub, p.kind, p.act
     elif ctx.is_system:
         actor_id, actor_type, behalf = ctx.service, "service", None
+    elif ctx.extra.get("caller"):  # an internal call: the verified calling service
+        actor_id, actor_type, behalf = ctx.extra["caller"], "service", None
     else:
         actor_id, actor_type, behalf = None, "anonymous", None
     tenant_id = kw.pop("tenant_id", None) or ctx.tenant_id
@@ -53,11 +56,29 @@ def build_audit_record(ctx: RequestContext, action: str, **kw) -> AuditRecord:
 
 
 @contextmanager
-def unit_of_work(db: Database, ctx: RequestContext, *, tenant_id: str | None = None,
-                 platform_scope: bool = False) -> Iterator[UoW]:
+def unit_of_work(db: Database, ctx: RequestContext, *, tenant_id: str | None = None) -> Iterator[UoW]:
     scope_tenant = tenant_id if tenant_id is not None else ctx.tenant_id
-    with db.transaction(tenant_id=scope_tenant, platform_scope=platform_scope) as conn:
+    with db.transaction(tenant_id=scope_tenant) as conn:
         uow = UoW(conn, ctx, scope_tenant)
         yield uow
     if uow.audited:
         ctx.audited = True
+
+
+
+PLATFORM_SCOPE_ACTION = "platform.scope.used"
+
+
+@contextmanager
+def platform_unit_of_work(db: Database, ctx: RequestContext, *, purpose: str) -> Iterator[UoW]:
+    """The one way to read across tenants (spec §5.6).
+
+    Allowed only in a PLATFORM route whose admin check passed (the access dependency marks the
+    context). Each use writes a ``platform.scope.used`` audit record in the same transaction.
+    """
+    if ctx.extra.get("platform_admin") is not True or ctx.principal is None:
+        raise Forbidden("platform_scope_denied", "Cross-tenant access needs a platform-admin route")
+    with db._transaction(None, platform_scope=True) as conn:
+        record = build_audit_record(ctx, PLATFORM_SCOPE_ACTION, details={"purpose": purpose})
+        write_event(conn, audit_event(record))
+        yield UoW(conn, ctx, None)

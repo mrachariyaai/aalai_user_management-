@@ -146,23 +146,26 @@ def test_delivery_success_marks_delivered(env):
     assert _deliverer(env, handler).run_once() == 0
 
 
-def test_delivery_backoff_and_dead_letter_after_8(env):
+REJECTED = {"error": {"code": "invalid_event", "message": "rejected"}}
+
+
+def test_rejected_delivery_backs_off_and_dead_letters_after_8(env):
     _subscribe(env, "audit", ["audit.*"])
     _publish(env, "probe", make_event("probe", "audit.recorded", {"action": "x"}))
     clock = Clock()
     calls = []
 
-    def down(request):
+    def rejects(request):
         calls.append(clock())
-        return httpx.Response(503, json={"error": {"code": "unavailable", "message": "down"}})
+        return httpx.Response(422, json=REJECTED)
 
-    d = _deliverer(env, down, clock)
+    d = _deliverer(env, rejects, clock)
     waits = []
     for attempt in range(1, MAX_ATTEMPTS + 1):
         assert d.run_once() == 1
         row = _rows(env, "select status, attempts, next_attempt_at, last_error from deliveries")[0]
         assert row.attempts == attempt
-        assert "unavailable" in row.last_error
+        assert "invalid_event" in row.last_error
         if attempt < MAX_ATTEMPTS:
             assert row.status == "pending"
             wait = (row.next_attempt_at - clock()).total_seconds()
@@ -178,7 +181,126 @@ def test_delivery_backoff_and_dead_letter_after_8(env):
     assert d.run_once() == 0
 
 
-def _kill(env, handler_status=503):
+@pytest.mark.parametrize("outage", [
+    lambda r: httpx.Response(503, json={"error": {"code": "unavailable", "message": "down"}}),
+    lambda r: (_ for _ in ()).throw(httpx.ConnectError("refused")),
+])
+def test_outage_never_dead_letters_and_backoff_caps_at_600s(env, outage):
+    """Spec §5.7: no write is silent, even while audit is down - so an outage only delays."""
+    _subscribe(env, "audit", ["audit.*"])
+    _publish(env, "probe", make_event("probe", "audit.recorded", {"action": "x"}))
+    clock = Clock()
+    d = _deliverer(env, outage, clock)
+    for _ in range(20):
+        assert d.run_once() == 1
+        clock.advance(600)
+    row = _rows(env, "select status, attempts, next_attempt_at from deliveries")[0]
+    assert (row.status, row.attempts) == ("pending", 20)
+    assert (row.next_attempt_at - (clock() - timedelta(seconds=600))).total_seconds() == 600
+    assert _dead_letters(env) == []  # nothing dead-lettered
+    ok = _deliverer(env, lambda r: httpx.Response(200, json={"handled": []}), clock)
+    assert ok.run_once() == 1
+    assert _rows(env, "select status from deliveries")[0].status == "delivered"
+
+
+def test_one_publish_batch_is_delivered_in_order(env):
+    _subscribe(env, "audit", ["audit.*"])
+    _publish(env, "probe", *[make_event("probe", "audit.recorded", {"i": i}) for i in range(60)])
+    order = []
+
+    def handler(request):
+        order.append(json.loads(request.content)["event"]["data"]["i"])
+        return httpx.Response(200, json={"handled": []})
+
+    d = _deliverer(env, handler)
+    while d.run_once():
+        pass
+    assert order == list(range(60))
+
+
+def test_retrying_event_is_not_overtaken_by_later_events(env):
+    _subscribe(env, "consent", ["consent.*"])
+    granted = make_event("consent", "consent.granted", {"grant": "g1"})
+    revoked = make_event("consent", "consent.revoked", {"grant": "g1"})
+    _publish(env, "consent", granted, revoked)
+    clock = Clock()
+    seen, state = [], {"up": False}
+
+    def flaky(request):
+        if not state["up"]:
+            return httpx.Response(503)
+        seen.append(json.loads(request.content)["event"]["type"])
+        return httpx.Response(200, json={"handled": []})
+
+    d = _deliverer(env, flaky, clock)
+    assert d.run_once() == 1  # granted fails; revoked must wait behind it
+    clock.advance(1)
+    assert d.run_once() == 0
+    state["up"] = True
+    clock.advance(5)
+    d.run_once()
+    assert seen == ["consent.granted", "consent.revoked"]
+
+
+def test_hung_subscriber_does_not_hold_up_others(env):
+    _subscribe(env, "consent", ["probe.*"])
+    _subscribe(env, "audit", ["probe.*"])
+    _publish(env, "probe", *[make_event("probe", "probe.thing", {"i": i}) for i in range(3)])
+    calls = {"consent": 0, "audit": 0}
+
+    def handler(request):
+        host = request.url.host.removesuffix(".test")
+        calls[host] += 1
+        if host == "consent":
+            raise httpx.ReadTimeout("hung")
+        return httpx.Response(200, json={"handled": []})
+
+    assert _deliverer(env, handler).run_once() == 4
+    assert calls == {"consent": 1, "audit": 3}  # one timeout, not one per queued event
+    status = {(r.subscriber, r.status) for r in _rows(env, "select subscriber, status from deliveries")}
+    assert status == {("consent", "pending"), ("audit", "delivered")}
+
+
+def test_each_delivery_commits_on_its_own(env):
+    """No transaction spans several HTTP posts: an earlier success is visible during a later post."""
+    _subscribe(env, "audit", ["audit.*"])
+    first, second = (make_event("probe", "audit.recorded", {"i": i}) for i in range(2))
+    _publish(env, "probe", first, second)
+    seen_status = []
+
+    def handler(request):
+        if json.loads(request.content)["event"]["id"] == second.id:
+            seen_status.append(_rows(env, "select status from deliveries where event_id = :e", e=first.id)[0].status)
+        return httpx.Response(200, json={"handled": []})
+
+    assert _deliverer(env, handler).run_once() == 2
+    assert seen_status == ["delivered"]
+
+
+def test_audit_subscription_exists_before_audit_registers(env):
+    rows = _rows(env, "select subscriber, event_types from subscriptions")
+    assert [(r.subscriber, r.event_types) for r in rows] == [("audit", ["audit.recorded"])]
+    ev = make_event("probe", "audit.recorded", {"action": "x"})
+    _publish(env, "probe", ev)
+    assert [r.subscriber for r in _rows(env, "select subscriber from deliveries where event_id = :e", e=ev.id)] == ["audit"]
+
+
+def test_subscription_change_is_audited(env):
+    _subscribe(env, "consent", ["consent.*"])
+    (a,) = _outbox_audits(env)
+    assert a["action"] == "events.subscription.updated"
+    assert (a["actor_id"], a["actor_type"]) == ("consent", "service")
+    assert (a["resource_type"], a["resource_id"]) == ("subscription", "consent")
+    assert a["details"] == {"event_types": ["consent.*"]}
+
+
+def test_denied_internal_call_is_audited(env):
+    assert env["client"].post("/internal/v1/events:publish", json={"events": []}).status_code == 401
+    (a,) = _outbox_audits(env)
+    assert (a["result"], a["reason"]) == ("denied", "unauthenticated")
+
+
+def _kill(env, handler_status=422):
     clock = Clock()
     d = _deliverer(env, lambda r: httpx.Response(handler_status), clock)
     for _ in range(MAX_ATTEMPTS):
@@ -190,13 +312,17 @@ def _outbox_audits(env):
     return [r.data for r in _rows(env, "select data from event_outbox where type = 'audit.recorded' order by seq")]
 
 
+def _dead_letters(env):
+    return [a for a in _outbox_audits(env) if a["action"] == "events.dead_lettered"]
+
+
 def test_dead_letter_is_audited(env):
     _subscribe(env, "audit", ["audit.*"])
     _subscribe(env, "consent", ["consent.*"])
     ev = make_event("consent", "consent.granted", {"grant": "g1"})
     _publish(env, "consent", ev)
     _kill(env)
-    audits = _outbox_audits(env)
+    audits = _dead_letters(env)
     assert len(audits) == 1
     a = audits[0]
     assert a["action"] == "events.dead_lettered"
@@ -207,24 +333,24 @@ def test_dead_letter_is_audited(env):
 
 
 def test_dead_letter_of_a_dead_letter_audit_is_not_re_audited(env):
-    """While audit is down, its dead-letter notices must not breed further notices forever."""
-    _subscribe(env, "audit", ["audit.*"])
+    """While audit refuses them, its dead-letter notices must not breed further notices forever."""
+    # audit's subscription to audit.recorded is seeded by the migration
     _publish(env, "consent", make_event("consent", "audit.recorded", {"action": "consent.granted"}))
     _kill(env)
-    assert len(_outbox_audits(env)) == 1  # the first notice
+    assert len(_dead_letters(env)) == 1  # the first notice
     OutboxRelay(env["db"], env["app"].state.publisher).run_once()  # notice -> local events table
     _kill(env)
-    assert len(_outbox_audits(env)) == 1  # its own dead letter is logged, not audited again
+    assert len(_dead_letters(env)) == 1  # its own dead letter is logged, not audited again
 
 
 def test_local_publisher_stores_events_without_http(env):
-    _subscribe(env, "audit", ["audit.*"])
     _publish(env, "consent", make_event("consent", "consent.granted", {"grant": "g1"}))
     _subscribe(env, "consent", ["consent.*"])
     _publish(env, "consent", make_event("consent", "consent.granted", {"grant": "g2"}))
     _kill(env)
-    assert OutboxRelay(env["db"], env["app"].state.publisher).run_once() == 1
-    notice = _rows(env, "select id, source, type from events where source = 'events'")
+    assert OutboxRelay(env["db"], env["app"].state.publisher).run_once() == 2  # subscription audit + notice
+    notice = _rows(env, "select id, source, type from events where source = 'events'"
+                        " and data->>'action' = 'events.dead_lettered'")
     assert [(r.source, r.type) for r in notice] == [("events", "audit.recorded")]
     rows = _rows(env, "select subscriber, status from deliveries where event_id = :e", e=notice[0].id)
     assert [(r.subscriber, r.status) for r in rows] == [("audit", "pending")]

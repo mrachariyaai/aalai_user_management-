@@ -10,6 +10,7 @@ from aalai_common.access import AccessClass, access
 from aalai_common.context import RequestContext
 from aalai_common.errors import Forbidden
 from aalai_common.events import CloudEvent
+from aalai_common.uow import unit_of_work
 
 from .repo import store_events, upsert_subscription
 
@@ -44,6 +45,8 @@ def put_subscription(subscriber: str, body: SubscriptionBody, request: Request,
                      ctx: RequestContext = access(AccessClass.INTERNAL)):
     if ctx.extra["caller"] != subscriber:
         raise Forbidden("subscriber_mismatch", "A service may only manage its own subscription")
-    with request.app.state.db.transaction() as conn:
-        upsert_subscription(conn, subscriber, body.event_types)
+    with unit_of_work(request.app.state.db, ctx) as uow:
+        upsert_subscription(uow.conn, subscriber, body.event_types)
+        uow.audit("events.subscription.updated", resource_type="subscription", resource_id=subscriber,
+                  details={"event_types": body.event_types})
     return {"subscriber": subscriber, "event_types": body.event_types}
