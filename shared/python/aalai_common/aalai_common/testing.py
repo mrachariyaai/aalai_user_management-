@@ -65,3 +65,47 @@ def fresh_database(pg: TempPostgres, dirs: list[Path]) -> Database:
     url = pg.create_database()
     apply_migrations(url, dirs)
     return Database(url)
+
+
+class TestIssuer:
+    """Issues ES256 access tokens shaped like the authentication service's, for tests."""
+
+    __test__ = False  # not a pytest test class
+    ISSUER = "http://test.aalai"
+    AUDIENCE = "aalai-platform"
+
+    def __init__(self):
+        from cryptography.hazmat.primitives.asymmetric import ec
+
+        from .ids import new_ulid
+
+        self.private_key = ec.generate_private_key(ec.SECP256R1())
+        self.kid = "k_" + new_ulid().lower()
+
+    def jwks(self) -> dict:
+        import json
+
+        from jwt.algorithms import ECAlgorithm
+
+        jwk = json.loads(ECAlgorithm.to_jwk(self.private_key.public_key()))
+        jwk.update({"kid": self.kid, "alg": "ES256", "use": "sig"})
+        return {"keys": [jwk]}
+
+    def token(self, sub: str, kind: str = "user", sid: str | None = "ses_test", scopes=(),
+              ttl_s: int = 600, **claims) -> str:
+        import time
+
+        import jwt
+
+        now = int(time.time())
+        body = {"iss": self.ISSUER, "aud": self.AUDIENCE, "sub": sub, "iat": now,
+                "exp": now + ttl_s, "aalai_kind": kind, "scope": " ".join(scopes)}
+        if sid:
+            body["sid"] = sid
+        body.update(claims)
+        return jwt.encode(body, self.private_key, algorithm="ES256", headers={"kid": self.kid})
+
+    def verifier(self, kv):
+        from .tokens import JwksCache, SessionRevocations, TokenVerifier
+
+        return TokenVerifier(self.ISSUER, self.AUDIENCE, JwksCache(self.jwks), SessionRevocations(kv))
