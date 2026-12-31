@@ -5,6 +5,19 @@ All notable changes to the AALAI platform. The format follows
 [Semantic Versioning](https://semver.org/spec/v2.0.0.html). [FEATURES.md](FEATURES.md)
 lists what each component does and its current version.
 
+## [0.2.0-alpha.2] - 2026-12-31
+
+Plan 2, Task 3.
+
+### Added
+- **aalai-identity 0.2.0:** verified email and mobile identifiers:
+  - encrypted at rest (AES-GCM, with the key labelled `identity:identifier:v1`) and found by blind index;
+  - every spelling of one email or mobile maps to the same identity;
+  - an identity can be created together with its first identifier, in one transaction;
+  - internal endpoints for the authentication service to look up an identifier and to add one;
+  - `GET /v1/identity/me` lists identifiers masked, and `DELETE /v1/identity/me/identifiers/{id}` removes one (the last one cannot be removed);
+  - audit actions `identity.identifier.added` and `identity.identifier.removed` record the type only.
+
 ## [0.2.0-alpha.1] - 2026-12-31
 
 This is the first pre-release of Plan 2 (identity and authentication), covering Tasks 0–2.
@@ -52,5 +65,6 @@ This is the Plan 1 foundation: the service framework, the API gateway, and the e
   - internal APIs are blocked, and headers that clients could spoof are stripped.
 - Tooling: a local runner (`scripts/dev.sh`), cross-service end-to-end tests and CI.
 
+[0.2.0-alpha.2]: https://github.com/mrachariyaai/aalai_user_management-/compare/v0.2.0-alpha.1...v0.2.0-alpha.2
 [0.2.0-alpha.1]: https://github.com/mrachariyaai/aalai_user_management-/compare/v0.1.0...v0.2.0-alpha.1
 [0.1.0]: https://github.com/mrachariyaai/aalai_user_management-/releases/tag/v0.1.0

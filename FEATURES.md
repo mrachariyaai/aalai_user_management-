@@ -1,6 +1,6 @@
 # AALAI Platform: Feature List
 
-Platform version: **0.2.0-alpha.1** (history in [CHANGELOG.md](CHANGELOG.md))
+Platform version: **0.2.0-alpha.2** (history in [CHANGELOG.md](CHANGELOG.md))
 
 ## Versioning
 
@@ -21,7 +21,7 @@ Platform version: **0.2.0-alpha.1** (history in [CHANGELOG.md](CHANGELOG.md))
 | --- | --- | --- | --- | --- |
 | `aalai-common` | Service framework (shared library) | 0.2.0 | Active | 0.1.0 |
 | `aalai-gateway` | API gateway (the only public entry point) | 0.2.0 | Active | 0.1.0 |
-| `aalai-identity` | PF-01 Identity | 0.1.0 | In progress (Plan 2) | 0.2.0-alpha.1 |
+| `aalai-identity` | PF-01 Identity | 0.2.0 | In progress (Plan 2) | 0.2.0-alpha.1 |
 | `aalai-events` | PF-11 Events | 0.1.0 | Core done | 0.1.0 |
 | `aalai-audit` | PF-12 Audit | 0.2.0 | Core done | 0.1.0 |
 
@@ -77,8 +77,13 @@ The tag in brackets is the version that added the feature: `[component version �
 - `[0.1.0 · 0.2.0-alpha.1]` DID documents: the platform document at `/.well-known/did.json`, and one per identity at `/id/{ulid}/did.json`. An unknown identity returns 404; a deleted one returns 410.
 - `[0.1.0 · 0.2.0-alpha.1]` A pseudonym per identity, so audit records and other services never need the AALAI ID itself.
 - `[0.1.0 · 0.2.0-alpha.1]` `GET /v1/identity/me`, and publishing a user's public encryption key (P-256).
+- `[0.2.0 · 0.2.0-alpha.2]` Verified email and mobile identifiers:
+  - encrypted at rest, and found by blind index, never by the plain value;
+  - every spelling of one email or mobile maps to the same identity;
+  - one identifier belongs to one identity only (409 `identifier_taken`);
+  - `/me` lists them masked; a person can remove any but the last;
+  - the first one of each type is primary; when it is removed, the oldest remaining one takes over.
 - Planned in Plan 2:
-  - verified email and mobile identifiers;
   - devices and external identity links;
   - verifiable credentials and the Digital Identity Card;
   - applications and agents.
