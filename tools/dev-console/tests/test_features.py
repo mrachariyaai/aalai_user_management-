@@ -3,6 +3,8 @@ from __future__ import annotations
 
 import json
 import re
+import shutil
+import subprocess
 
 import httpx
 import pytest
@@ -126,8 +128,57 @@ def test_checks_stay_out_of_the_history_panel():
     assert "quiet: true" in script and "fetch(\"/api/call\"" not in script
 
 
-def test_status_js_says_which_down_services_are_not_built_yet():
-    """The service directory also lists planned services: their failures must not read as breakage."""
-    script = (STATIC / "status.js").read_text(encoding="utf-8")
-    for used in ("built.planned.has(service.name)", '"not_built_yet"', "not built yet"):
-        assert used in script, used
+# Runs the page's own scripts in Node, with a stand-in DOM and canned console answers, then presses "Run all
+# checks": the identity and authorization services are down, user-profile is planned, and the code limit is hit.
+PAGE = r"""
+const vm = require("vm"), fs = require("fs");
+class Element_ {
+  constructor() { this.children = []; this.own = ""; this.className = ""; this.value = ""; this.dataset = {};
+    this.classList = { toggle() {} };
+    this.elements = new Proxy({}, { get: (seen, name) => (seen[name] ||= new Element_()) }); }
+  set textContent(value) { this.own = String(value); this.children = []; }
+  get textContent() { return this.own + this.children.map((child) => child.textContent).join(""); }
+  append(...nodes) { this.children.push(...nodes); }
+  replaceChildren(...nodes) { this.own = ""; this.children = nodes; }
+  addEventListener() {}
+}
+const answers = {
+  "/api/version": { platform: "1.0.0" },
+  "/api/features": { components: [], sections: [], planned: [{ name: "user-profile" }] },
+  "/api/services": [{ name: "gateway", healthy: true }, { name: "user-profile", healthy: false },
+                    { name: "identity", healthy: false }],
+};
+const refused = { status: 429, body: { error: { code: "rate_limited" } }, elapsed_ms: 1 };
+const fetch = async (url) => ({ ok: true, status: 200, json: async () => (url === "/api/call" ? refused : answers[url]) });
+const ids = {};
+const context = vm.createContext({ fetch, performance, crypto: globalThis.crypto, location: {}, window: {},
+  navigator: {}, FormData: class {}, Option: Element_,
+  document: { getElementById: (id) => (ids[id] ||= new Element_()), createElement: () => new Element_(),
+              querySelectorAll: () => [] } });
+for (const name of ["app.js", "status.js"]) vm.runInContext(fs.readFileSync(process.argv[1] + "/" + name, "utf8"), context);
+// Pressed at once, before the feature list has arrived.
+vm.runInContext("runChecks()", context).then(() => console.log(JSON.stringify({
+  rows: ids["check-results"].children.slice(1).map((row) => [row.className, ...row.children.map((c) => c.textContent)]),
+  summary: ids["built-summary"].textContent,
+})));
+"""
+
+
+@pytest.mark.skipif(shutil.which("node") is None, reason="Node runs the page's scripts")
+def test_a_run_shows_planned_services_as_planned_and_explains_the_code_limit():
+    done = subprocess.run(["node", "-e", PAGE, str(STATIC)], capture_output=True, text=True, timeout=30, check=True)
+    page = json.loads(done.stdout)
+    rows = {row[2]: row for row in page["rows"]}
+
+    state, mark, _, _, _, note = rows["Service user-profile is up"]
+    assert state == "skipped" and mark != "❌" and note == "planned"
+    assert rows["Service gateway is up"][0] == "pass"
+    assert rows["Service identity is up"][0] == "fail"  # not planned, so it must be up
+
+    sign_in = rows["Sign in by one-time code (new test person)"]
+    assert sign_in[0] == "fail" and sign_in[-1] == (
+        "rate_limited: Too many one-time codes from this address. Wait a few minutes and run again.")
+    counted = [row for row in page["rows"] if row[-1] != "planned"]
+    passed = sum(row[0] == "pass" for row in counted)
+    assert f"{passed} of {len(counted)} passed on the last run" in page["summary"]
+    assert "not built" not in page["summary"]

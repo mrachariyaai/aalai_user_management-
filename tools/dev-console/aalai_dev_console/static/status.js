@@ -4,7 +4,8 @@
 // helpers (element, makeCall, fetchJson, errorCode, CONSOLE_DEVICE). A run's tokens live in local variables of that
 // run only: its calls are ``quiet``, so no reply is shown or kept in the history. Every value is set as textContent.
 
-const MARKS = { pass: "✅", fail: "❌", skipped: "⏭" };
+const MARKS = { pass: "✅", fail: "❌", skipped: "⏭", planned: "⏭" };
+const CODE_LIMIT_HINT = "Too many one-time codes from this address. Wait a few minutes and run again.";
 const built = { platform: "?", delivered: null, lastRun: "not run yet", planned: new Set() };
 
 function tableRow(cells, tag = "td") {
@@ -57,18 +58,20 @@ async function loadBuilt() {
   renderSummary();
 }
 
-// One row of the results. ``result``: {state: "pass" | "fail" | "skipped", status, ms, note}.
+// One row of the results. ``result``: {state: "pass" | "fail" | "skipped" | "planned", status, ms, note}. A planned
+// row looks skipped and is left out of the counts.
 function addResult(tally, name, result) {
   tally[result.state] += 1;
   const row = tableRow([MARKS[result.state], name, String(result.status ?? "—"),
                         result.ms === undefined ? "—" : `${result.ms} ms`, result.note || ""]);
-  row.className = result.state;
+  row.className = result.state === "planned" ? "skipped" : result.state;
   $("check-results").append(row);
 }
 
 // One check: ``steps`` makes the calls through ``send`` and returns {passed, note}. The row shows the last call's
-// status and the time of all of them; a failure shows the response's error code. Nothing thrown stops the run.
-async function check(tally, name, steps) {
+// status and the time of all of them; a failure shows the response's error code, with its hint from ``hints`` if
+// there is one. Nothing thrown stops the run.
+async function check(tally, name, steps, hints = {}) {
   const started = performance.now();
   let last = { status: null, body: null };
   const send = async (request) => {
@@ -81,8 +84,11 @@ async function check(tally, name, steps) {
   } catch {
     outcome = { passed: false };
   }
-  const note = outcome.passed ? outcome.note
-    : errorCode(last.body) || outcome.note || (last.status === null ? "no_answer" : "unexpected_response");
+  let note = outcome.note;
+  if (!outcome.passed) {
+    note = errorCode(last.body) || outcome.note || (last.status === null ? "no_answer" : "unexpected_response");
+    if (hints[note]) note = `${note}: ${hints[note]}`;
+  }
   addResult(tally, name, {
     state: outcome.passed ? "pass" : "fail", status: last.status, ms: Math.round(performance.now() - started), note,
   });
@@ -107,12 +113,11 @@ async function checkServices(tally) {
     if (!resp.ok) throw new Error("no service list");
     const ms = Math.round(performance.now() - started);
     for (const service of data) {
-      // The directory also lists planned services: down is expected of them, and the row says so.
-      const planned = !service.healthy && built.planned.has(service.name);
-      if (planned) tally.notBuilt += 1;
-      addResult(tally, `Service ${service.name} is up`, service.healthy
-        ? { state: "pass", status: 200, ms }
-        : { state: "fail", ms, note: planned ? "not_built_yet" : "service_down" });
+      // The directory also lists services still to be built (FEATURES.md, "Planned components").
+      let result = { state: "fail", ms, note: "service_down" };
+      if (built.planned.has(service.name)) result = { state: "planned", note: "planned" };
+      else if (service.healthy) result = { state: "pass", status: 200, ms };
+      addResult(tally, `Service ${service.name} is up`, result);
     }
   } catch {
     addResult(tally, "Services are up", { state: "fail", note: "no_answer" });
@@ -141,7 +146,7 @@ async function checkSignIn(tally) {
     if (registered.status !== 201 || !registered.body.access_token) return { passed: false };
     tokens = registered.body;
     return { passed: true, note: "registered, access token received" };
-  });
+  }, { rate_limited: CODE_LIMIT_HINT });
   return tokens;
 }
 
@@ -186,12 +191,13 @@ async function checkSignedIn(tally, tokens) {
 }
 
 async function runChecks() {
-  const tally = { pass: 0, fail: 0, skipped: 0, notBuilt: 0 };
+  const tally = { pass: 0, fail: 0, skipped: 0, planned: 0 };
   $("run-checks").disabled = true;
   built.lastRun = "running...";
   renderSummary();
   $("check-results").replaceChildren(tableRow(["", "Check", "HTTP", "Time", "Result"], "th"));
   try {
+    await builtLoaded; // it names the planned services
     await checkServices(tally);
     await single(tally, "OpenID discovery document", atGateway("/.well-known/openid-configuration"), 200,
                  (body) => body.issuer);
@@ -205,12 +211,11 @@ async function runChecks() {
   } finally {
     const total = tally.pass + tally.fail + tally.skipped;
     built.lastRun = `${tally.pass} of ${total} passed on the last run`
-      + (tally.skipped ? ` (${tally.skipped} skipped)` : "")
-      + (tally.notBuilt ? ` (${tally.notBuilt} of the failures: services not built yet)` : "");
+      + (tally.skipped ? ` (${tally.skipped} skipped)` : "");
     renderSummary();
     $("run-checks").disabled = false;
   }
 }
 
 $("run-checks").addEventListener("click", runChecks);
-loadBuilt().catch((error) => { $("built-features").textContent = `The console did not answer: ${error}`; });
+const builtLoaded = loadBuilt().catch((error) => { $("built-features").textContent = `The console did not answer: ${error}`; });
