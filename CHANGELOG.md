@@ -5,6 +5,16 @@ All notable changes to the AALAI platform. The format follows
 [Semantic Versioning](https://semver.org/spec/v2.0.0.html). [FEATURES.md](FEATURES.md)
 lists what each component does and its current version.
 
+## [0.2.0-alpha.5] - 2026-12-31
+
+Plan 2, Task 5.
+
+### Added
+- **aalai-identity 0.4.0:**
+  - verifiable credentials: `AalaiVerifiedContact` VC-JWTs, one per verified identifier, without the contact value, plus a public `credentials:verify`;
+  - the Digital Identity Card: `GET /v1/identity/me/card`, with a QR payload that lasts 300 s and has no audience, an NFC URI, and a public `card:verify`.
+- **aalai-dev-console 0.2.0:** a "Credentials & card" tab for checking a pasted credential or card.
+
 ## [0.2.0-alpha.4] - 2026-12-31
 
 Dev console, added at the user's request as Task 4a.
@@ -97,6 +107,7 @@ This is the Plan 1 foundation: the service framework, the API gateway, and the e
   - internal APIs are blocked, and headers that clients could spoof are stripped.
 - Tooling: a local runner (`scripts/dev.sh`), cross-service end-to-end tests and CI.
 
+[0.2.0-alpha.5]: https://github.com/mrachariyaai/aalai_user_management-/compare/v0.2.0-alpha.4...v0.2.0-alpha.5
 [0.2.0-alpha.4]: https://github.com/mrachariyaai/aalai_user_management-/compare/v0.2.0-alpha.3...v0.2.0-alpha.4
 [0.2.0-alpha.3]: https://github.com/mrachariyaai/aalai_user_management-/compare/v0.2.0-alpha.2...v0.2.0-alpha.3
 [0.2.0-alpha.2]: https://github.com/mrachariyaai/aalai_user_management-/compare/v0.2.0-alpha.1...v0.2.0-alpha.2

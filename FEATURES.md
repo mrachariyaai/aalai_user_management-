@@ -1,6 +1,6 @@
 # AALAI Platform: Feature List
 
-Platform version: **0.2.0-alpha.4** (history in [CHANGELOG.md](CHANGELOG.md))
+Platform version: **0.2.0-alpha.5** (history in [CHANGELOG.md](CHANGELOG.md))
 
 ## Versioning
 
@@ -21,10 +21,10 @@ Platform version: **0.2.0-alpha.4** (history in [CHANGELOG.md](CHANGELOG.md))
 | --- | --- | --- | --- | --- |
 | `aalai-common` | Service framework (shared library) | 0.2.1 | Active | 0.1.0 |
 | `aalai-gateway` | API gateway (the only public entry point) | 0.2.0 | Active | 0.1.0 |
-| `aalai-identity` | PF-01 Identity | 0.3.0 | In progress (Plan 2) | 0.2.0-alpha.1 |
+| `aalai-identity` | PF-01 Identity | 0.4.0 | In progress (Plan 2) | 0.2.0-alpha.1 |
 | `aalai-events` | PF-11 Events | 0.1.0 | Core done | 0.1.0 |
 | `aalai-audit` | PF-12 Audit | 0.2.0 | Core done | 0.1.0 |
-| `aalai-dev-console` | Dev console (testing UI, dev only) | 0.1.0 | Active, grows each task | 0.2.0-alpha.4 |
+| `aalai-dev-console` | Dev console (testing UI, dev only) | 0.2.0 | Active, grows each task | 0.2.0-alpha.4 |
 
 Planned components:
 
@@ -91,8 +91,15 @@ The tag in brackets is the version that added the feature: `[component version �
   - people list their active devices and can revoke them;
   - the events `device.registered` and `device.revoked`.
 - `[0.3.0 · 0.2.0-alpha.3]` External identity links: they map a record in another system (Odoo, legacy apps) to an AALAI ID, through `external-links:link` and `:resolve`. The outside ID travels only in request bodies, never in URLs or logs.
+- `[0.4.0 · 0.2.0-alpha.5]` Verifiable credentials:
+  - `GET /v1/identity/me/credentials` issues one `AalaiVerifiedContact` VC-JWT per verified identifier, signed by the platform DID. It carries the contact type and the date it was verified, never the contact value.
+  - `POST /v1/identity/credentials:verify` checks a credential and answers with a reason: `invalid`, `expired`, `not_yet_valid` or `identity_inactive`.
+- `[0.4.0 · 0.2.0-alpha.5]` Digital Identity Card:
+  - `GET /v1/identity/me/card` returns the AALAI ID, the DID and the verified contact types, with a signed QR payload that lasts 300 s and an NFC URI.
+  - The payload has no audience, so it can never pass as an access token.
+  - `POST /v1/identity/card:verify` checks a card.
+  - Verification accepts only ES256 with the expected `typ`, kid and issuer.
 - Planned in Plan 2:
-  - verifiable credentials and the Digital Identity Card;
   - applications and agents.
 
 ### Dev console (`aalai-dev-console`, dev only)
@@ -106,6 +113,7 @@ The tag in brackets is the version that added the feature: `[component version �
     - it checks the Host header and accepts only JSON POSTs;
     - it refuses to be shown inside another page, and its content policy keeps out anything that is not its own;
     - it never stores what you type, and it shows responses as plain text.
+- `[0.2.0 · 0.2.0-alpha.5]` A "Credentials & card" tab checks a pasted credential or card payload.
   - Sign-in and "my account" pages arrive with Plan 2 Tasks 7–8, and each later task adds its own section.
 
 ### PF-02 Authentication (planned in Plan 2)
