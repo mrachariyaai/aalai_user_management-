@@ -5,6 +5,21 @@ All notable changes to the AALAI platform. The format follows
 [Semantic Versioning](https://semver.org/spec/v2.0.0.html). [FEATURES.md](FEATURES.md)
 lists what each component does and its current version.
 
+## [0.2.0-alpha.8] - 2026-12-31
+
+Plan 2, Task 8.
+
+### Added
+- **aalai-authentication 0.2.0:**
+  - passwordless sign-in with a one-time code by mobile or email (`/v1/auth/otp/send`, `/v1/auth/otp/verify`); sending a code answers the same whether or not an account exists;
+  - registration after a verified code (`/v1/users/register`), and adding another email or mobile with a code (`/v1/auth/identifiers`);
+  - codes are 6 digits, last 300 s and allow 5 tries; only an HMAC of the code and an encrypted destination are kept, and nothing is logged;
+  - limits: per destination 5 sends per 15 min with a 30 s cooldown, per IP 30 sends per hour; 10 wrong codes from one IP lock that IP out of that destination for 15 min, without locking anyone else out, and raise a security alert;
+  - a code and a registration token work once, even when two requests race;
+  - a new device at sign-in raises a low-severity security event; a suspended account is refused after the code;
+  - a dev inbox (`POST /v1/auth/dev/inbox`) outside production; the service refuses to start in production until a real sender arrives (Plan 8).
+- **aalai-dev-console 0.5.0:** sign in and register with a code from the dev inbox, then use "My account". The tokens stay in the page's memory only, and refresh and sign-out buttons are included.
+
 ## [0.2.0-alpha.7] - 2026-12-31
 
 Plan 2, Task 7.
@@ -137,6 +152,7 @@ This is the Plan 1 foundation: the service framework, the API gateway, and the e
   - internal APIs are blocked, and headers that clients could spoof are stripped.
 - Tooling: a local runner (`scripts/dev.sh`), cross-service end-to-end tests and CI.
 
+[0.2.0-alpha.8]: https://github.com/mrachariyaai/aalai_user_management-/compare/v0.2.0-alpha.7...v0.2.0-alpha.8
 [0.2.0-alpha.7]: https://github.com/mrachariyaai/aalai_user_management-/compare/v0.2.0-alpha.6...v0.2.0-alpha.7
 [0.2.0-alpha.6]: https://github.com/mrachariyaai/aalai_user_management-/compare/v0.2.0-alpha.5...v0.2.0-alpha.6
 [0.2.0-alpha.5]: https://github.com/mrachariyaai/aalai_user_management-/compare/v0.2.0-alpha.4...v0.2.0-alpha.5

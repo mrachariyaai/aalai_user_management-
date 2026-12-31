@@ -79,7 +79,9 @@ JOSE work uses PyJWT + cryptography, already installed.
 - Field-level encryption and blind indexes use keys derived from the master key with a
   per-purpose label (Task 1). Labels used: `identity:identifier:v1`,
   `identity:identifier-index:v1`, `authentication:otp:v1`, `authentication:totp:v1`,
-  `authentication:recovery-code:v1`.
+  `authentication:recovery-code:v1`; added during Task 8: `authentication:otp-destination:v1`
+  (destination encryption), `authentication:otp-index:v1` (blind indexes of destinations and
+  client IPs for limits) and `authentication:dev-inbox:v1` (the dev inbox).
 
 ## Decision: audit rows keep personal fields in an erasable side table (approved 2026-12-31)
 
@@ -671,10 +673,13 @@ tests build the app on `pg.create_database()` + `apply_migrations` with `MemoryK
     attempt count and the destination encrypted with `aad = otp_id`, TTL 300 s. Codes
     compare in constant time; success deletes the entry; the 5th failure deletes it.
   - Limits (429 `rate_limited`, `Retry-After`): per destination 5 sends / 15 min plus a
-    30 s resend cooldown; per IP 30 sends / hour. 10 failed codes for one destination in
-    an hour → 15-minute lock (429 `otp_locked`) and `security.detected` `{"kind":
-    "otp_lockout", "severity": "medium"}`. Destinations are keyed by blind index of the
-    normalized value.
+    30 s resend cooldown; per IP 30 sends / hour. 10 failed codes for one destination
+    from one client IP in an hour → that IP is locked out of that destination for 15
+    minutes (429 `otp_locked`; ruled during execution so nobody can lock someone else
+    out). 10 failures for one destination from all IPs → `security.detected` `{"kind":
+    "otp_lockout", "severity": "medium"}`, without a lock. Destinations are keyed by blind
+    index of the normalized value. A successful verify wins a single-use marker first, and
+    attempts are an atomic counter.
   - `POST /v1/auth/otp/send` (PUBLIC) `{"channel": "mobile"|"email", "destination",
     "purpose": "signin"|"add_identifier"|"recovery"}` → 202 `{"otp_id", "expires_in": 300,
     "resend_after": 30}`, **identical whether or not an account exists**.
@@ -689,7 +694,8 @@ tests build the app on `pg.create_database()` + `apply_migrations` with `MemoryK
     body}`; taken meanwhile → 409 `identifier_taken`.
   - `POST /v1/auth/identifiers` (SELF) `{"otp_id", "code"}` (purpose `add_identifier`)
     → `add_identifier` on identity.
-  - `GET /v1/auth/dev/inbox?destination=` (PUBLIC), mounted only when `dev_inbox` is on.
+  - `POST /v1/auth/dev/inbox` `{"destination"}` (PUBLIC; a body, since query strings
+    reach access logs), mounted only when `dev_inbox` is on.
   - New device on any login → `security.detected` `{"kind": "new_device_login",
     "severity": "low"}`.
   - Audit actions: `auth.otp.sent` (details `{"channel", "purpose"}`), `auth.otp.failed`,
