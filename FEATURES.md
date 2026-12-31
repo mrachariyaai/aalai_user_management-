@@ -1,6 +1,6 @@
 # AALAI Platform: Feature List
 
-Platform version: **0.2.0-alpha.3** (history in [CHANGELOG.md](CHANGELOG.md))
+Platform version: **0.2.0-alpha.4** (history in [CHANGELOG.md](CHANGELOG.md))
 
 ## Versioning
 
@@ -24,6 +24,7 @@ Platform version: **0.2.0-alpha.3** (history in [CHANGELOG.md](CHANGELOG.md))
 | `aalai-identity` | PF-01 Identity | 0.3.0 | In progress (Plan 2) | 0.2.0-alpha.1 |
 | `aalai-events` | PF-11 Events | 0.1.0 | Core done | 0.1.0 |
 | `aalai-audit` | PF-12 Audit | 0.2.0 | Core done | 0.1.0 |
+| `aalai-dev-console` | Dev console (testing UI, dev only) | 0.1.0 | Active, grows each task | 0.2.0-alpha.4 |
 
 Planned components:
 
@@ -93,6 +94,19 @@ The tag in brackets is the version that added the feature: `[component version �
 - Planned in Plan 2:
   - verifiable credentials and the Digital Identity Card;
   - applications and agents.
+
+### Dev console (`aalai-dev-console`, dev only)
+
+- `[0.1.0 · 0.2.0-alpha.4]` A web page for testing the platform at http://127.0.0.1:3199. Start it with `.venv/bin/python -m aalai_dev_console.main` after `scripts/dev.sh start`.
+  - It shows service health and versions.
+  - It covers identities, identifiers (any spelling), devices, external links, DID documents and pseudonyms, and an audit chain check, plus a raw request form. It keeps a history of calls.
+  - It calls internal endpoints with dev service tokens, acting as the service you choose, or with no token to check refusals.
+  - Safeguards:
+    - it starts only in dev or test, and only on a loopback address;
+    - it checks the Host header and accepts only JSON POSTs;
+    - it refuses to be shown inside another page, and its content policy keeps out anything that is not its own;
+    - it never stores what you type, and it shows responses as plain text.
+  - Sign-in and "my account" pages arrive with Plan 2 Tasks 7–8, and each later task adds its own section.
 
 ### PF-02 Authentication (planned in Plan 2)
 

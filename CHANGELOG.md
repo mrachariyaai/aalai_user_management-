@@ -5,6 +5,21 @@ All notable changes to the AALAI platform. The format follows
 [Semantic Versioning](https://semver.org/spec/v2.0.0.html). [FEATURES.md](FEATURES.md)
 lists what each component does and its current version.
 
+## [0.2.0-alpha.4] - 2026-12-31
+
+Dev console, added at the user's request as Task 4a.
+
+### Added
+- **aalai-dev-console 0.1.0 (new, dev only):** a simple UI for testing the platform, on http://127.0.0.1:3199.
+  - It shows service health and versions.
+  - It has forms for identities, identifiers, devices, external links, DIDs and pseudonyms, and the audit chain check, plus raw requests and a call history.
+  - It signs service tokens with the dev keys.
+  - It refuses to run in production or off loopback, checks the Host header, accepts only JSON POSTs, refuses to be framed and uses a strict content policy.
+- `scripts/dev.sh` now starts the identity service as well.
+
+### Changed
+- `tests/test_versions.py` also checks the components under `tools/`.
+
 ## [0.2.0-alpha.3] - 2026-12-31
 
 Plan 2, Task 4.
@@ -82,6 +97,7 @@ This is the Plan 1 foundation: the service framework, the API gateway, and the e
   - internal APIs are blocked, and headers that clients could spoof are stripped.
 - Tooling: a local runner (`scripts/dev.sh`), cross-service end-to-end tests and CI.
 
+[0.2.0-alpha.4]: https://github.com/mrachariyaai/aalai_user_management-/compare/v0.2.0-alpha.3...v0.2.0-alpha.4
 [0.2.0-alpha.3]: https://github.com/mrachariyaai/aalai_user_management-/compare/v0.2.0-alpha.2...v0.2.0-alpha.3
 [0.2.0-alpha.2]: https://github.com/mrachariyaai/aalai_user_management-/compare/v0.2.0-alpha.1...v0.2.0-alpha.2
 [0.2.0-alpha.1]: https://github.com/mrachariyaai/aalai_user_management-/compare/v0.1.0...v0.2.0-alpha.1

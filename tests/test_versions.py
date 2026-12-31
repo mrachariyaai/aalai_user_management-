@@ -11,7 +11,8 @@ import pytest
 ROOT = Path(__file__).resolve().parents[1]
 SEMVER = re.compile(r"^(0|[1-9]\d*)\.(0|[1-9]\d*)\.(0|[1-9]\d*)(-[0-9A-Za-z.-]+)?$")
 COMPONENT_DIRS = sorted([ROOT / "shared" / "python" / "aalai_common", ROOT / "gateway",
-                         *(p for p in (ROOT / "services").iterdir() if (p / "pyproject.toml").exists())])
+                         *(p for parent in ("services", "tools") for p in (ROOT / parent).iterdir()
+                           if (p / "pyproject.toml").exists())])
 
 
 def _field(pyproject: Path, key: str) -> str:
