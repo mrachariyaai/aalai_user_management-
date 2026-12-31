@@ -112,6 +112,19 @@ def start_session(uow: UoW, *, identity_id: str, device_id: str | None, amr: lis
     return session_id, token
 
 
+def record_login(uow: UoW, *, identity_id: str | None, method: str, result: str, now: datetime,
+                 reason: str | None = None, device_id: str | None = None) -> None:
+    """One ``login_events`` row for a sign-in attempt, with the request's IP and user agent.
+
+    ``identity_id`` is null when the attempt named nobody known; ``reason`` is an error code.
+    """
+    uow.conn.execute(text(
+        "insert into login_events (id, identity_id, method, result, reason, device_id, ip, user_agent, occurred_at)"
+        " values (:id, :identity_id, :method, :result, :reason, :device_id, :ip, :user_agent, :now)"),
+        {"id": new_id("lge"), "identity_id": identity_id, "method": method, "result": result, "reason": reason,
+         "device_id": device_id, "ip": uow.ctx.ip, "user_agent": uow.ctx.user_agent, "now": now})
+
+
 def rotate(uow: UoW, refresh_token: str, *, client_id: str | None, now: datetime,
            settings: AuthSettings) -> Rotation:
     """Exchange a refresh token, issued to ``client_id``, for the next one.

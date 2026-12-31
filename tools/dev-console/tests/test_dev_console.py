@@ -2,6 +2,7 @@
 from __future__ import annotations
 
 import json
+import logging
 import re
 
 import httpx
@@ -84,6 +85,7 @@ def test_page_is_branded_and_uses_no_external_assets(dev):
         text = f.read_text()
         assert "http://" not in text and "https://" not in text, f.name
         assert "innerHTML" not in text and "localStorage" not in text and "sessionStorage" not in text
+        assert "document.cookie" not in text and "indexedDB" not in text  # tokens stay in page memory
 
 
 def test_every_form_names_a_call_the_page_knows():
@@ -91,6 +93,7 @@ def test_every_form_names_a_call_the_page_knows():
     forms = set(re.findall(r'data-call="([A-Za-z]+)"', (static / "index.html").read_text()))
     calls = set(re.findall(r"^  ([A-Za-z]+): \(", (static / "app.js").read_text(), re.MULTILINE))
     assert {"discovery", "jwks", "refreshToken"} <= forms  # Sessions & tokens
+    assert {"myProfile", "myDevices", "mySessions", "logout"} <= forms  # My account
     assert forms <= calls
 
 
@@ -151,6 +154,52 @@ def test_service_token_via_gateway_rejected(dev):
     assert upstream.sent == []
     assert call(client, target="gateway", path="/.well-known/did.json", **{"as": None}).status_code == 200
     assert str(upstream.sent[0].url) == "http://gateway.test/.well-known/did.json"
+
+
+ACCESS_TOKEN = "eyJhbGciOiJFUzI1NiJ9.eyJzdWIiOiJ1c3IifQ.c2lnbmF0dXJl-_"
+
+
+def test_bearer_is_forwarded_only_to_the_gateway(dev):
+    upstream = Upstream()
+    client = console(dev, upstream)
+    resp = call(client, target="gateway", path="/v1/auth/sessions", bearer=ACCESS_TOKEN, **{"as": None})
+    assert resp.status_code == 200, resp.text
+    [sent] = upstream.sent
+    assert str(sent.url) == "http://gateway.test/v1/auth/sessions"
+    assert sent.headers["authorization"] == "Bearer " + ACCESS_TOKEN
+    refused = call(client, target="identity", path="/v1/identity/me", bearer=ACCESS_TOKEN, **{"as": None})
+    assert refused.status_code == 422 and refused.json()["error"]["code"] == "bearer_only_via_gateway"
+    assert len(upstream.sent) == 1
+
+
+def test_bearer_is_refused_with_as_and_must_be_a_token(dev):
+    upstream = Upstream()
+    client = console(dev, upstream)
+    both = call(client, target="gateway", path="/v1/auth/sessions", bearer=ACCESS_TOKEN)  # as authentication
+    assert both.status_code == 422 and both.json()["error"]["code"] == "bearer_with_service_token"
+    for bad in ("", "a b", "abc\r\nX-Injected: 1", "t\u00e9", "x" * 4097):
+        resp = call(client, target="gateway", path="/v1/auth/sessions", bearer=bad, **{"as": None})
+        assert resp.status_code == 422 and resp.json()["error"]["code"] == "invalid_bearer", bad
+    assert upstream.sent == []
+
+
+def test_bearer_is_never_logged_or_echoed(dev, caplog):
+    caplog.set_level(logging.DEBUG)
+
+    def unreachable(request):
+        raise httpx.ConnectError("nope", request=request)
+
+    answers = [
+        call(console(dev), target="gateway", path="/v1/auth/sessions", bearer=ACCESS_TOKEN, **{"as": None}),
+        call(console(dev, Upstream(unreachable)), target="gateway", path="/v1/auth/sessions",
+             bearer=ACCESS_TOKEN, **{"as": None}),
+        call(console(dev), target="identity", path="/v1/identity/me", bearer=ACCESS_TOKEN, **{"as": None}),
+        call(console(dev), target="gateway", path="/v1/auth/sessions", bearer=ACCESS_TOKEN),
+    ]
+    assert [r.status_code for r in answers] == [200, 502, 422, 422]
+    for resp in answers:
+        assert ACCESS_TOKEN not in resp.text
+    assert ACCESS_TOKEN not in caplog.text
 
 
 def test_caller_without_a_dev_key_is_explained(dev):

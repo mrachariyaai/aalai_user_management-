@@ -1,4 +1,5 @@
-"""Check one console call and send it to a service, signed as the chosen caller.
+"""Check one console call and send it to a service, signed as the chosen caller, or to the gateway
+with a signed-in person's access token.
 
 Paths, bodies and replies may be personal test data: nothing here logs them, and no error quotes
 them.

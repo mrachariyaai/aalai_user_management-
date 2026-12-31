@@ -5,6 +5,7 @@ listens only on loopback, and answers only requests addressed to a loopback name
 """
 from __future__ import annotations
 
+import re
 from concurrent.futures import ThreadPoolExecutor
 from contextlib import asynccontextmanager
 from pathlib import Path
@@ -28,6 +29,8 @@ STATIC_DIR = Path(__file__).parent / "static"
 LOOPBACK_HOSTS = ("127.0.0.1", "localhost", "::1")
 UPSTREAM_TIMEOUT_S = 10.0
 HEALTH_TIMEOUT_S = 1.0
+BEARER = re.compile(r"[A-Za-z0-9\-._~+/]+=*")  # RFC 6750 b64token: nothing that could split a header
+MAX_BEARER_LENGTH = 4096
 # No other page may frame the console (a click there would act with its keys), and the browser
 # holds the page to its own assets.
 SECURITY_HEADERS = {
@@ -44,6 +47,7 @@ class CallBody(BaseModel):
     path: str
     body: dict | None = None
     caller: str | None = Field(None, alias="as")
+    bearer: str | None = None  # a signed-in person's access token, for the gateway only; never logged
 
 
 def _host_name(request: Request) -> str | None:
@@ -51,6 +55,16 @@ def _host_name(request: Request) -> str | None:
         return urlsplit("//" + request.headers.get("host", "")).hostname
     except ValueError:
         return None
+
+
+def check_bearer(body: CallBody) -> None:
+    """A person's token goes only to the public edge, alone, and only if it is a token. Errors never quote it."""
+    if body.caller is not None:
+        raise ValidationFailed("bearer_with_service_token", "Send a bearer token or act as a service, not both")
+    if body.target != GATEWAY:
+        raise ValidationFailed("bearer_only_via_gateway", "A bearer token is sent only through the gateway")
+    if len(body.bearer) > MAX_BEARER_LENGTH or not BEARER.fullmatch(body.bearer):
+        raise ValidationFailed("invalid_bearer", "The bearer token is not a token")
 
 
 def build_app(settings: DevConsoleSettings, *, transport: httpx.BaseTransport | None = None) -> FastAPI:
@@ -126,7 +140,9 @@ def build_app(settings: DevConsoleSettings, *, transport: httpx.BaseTransport | 
     def call(body: CallBody):
         if body.target not in urls:
             raise ValidationFailed("unknown_target", "The target is not in the service directory")
-        token = None
+        if body.bearer is not None:
+            check_bearer(body)
+        token = body.bearer
         if body.caller is not None:
             if body.caller not in directory.names():
                 raise ValidationFailed("unknown_caller", "The caller is not in the service directory")

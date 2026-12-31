@@ -9,6 +9,12 @@ const HISTORY_LIMIT = 50;
 const callHistory = [];
 const deviceTokens = new Map(); // AALAI ID -> device token
 
+// The signed-in person, as an AALAI app would hold them: in variables of this page and nowhere else.
+const person = { accessToken: null, refreshToken: null, aalaiId: null };
+const CONSOLE_DEVICE = { name: "AALAI Dev Console", platform: "web" };
+let consoleDeviceToken = null; // given at the first sign-in, so later ones come from a known device
+let registrationToken = null;
+
 const $ = (id) => document.getElementById(id);
 
 function element(tag, text, className) {
@@ -19,6 +25,18 @@ function element(tag, text, className) {
 }
 
 const segment = (value) => encodeURIComponent(value.trim());
+const lines = (text) => text.split("\n").map((line) => line.trim()).filter(Boolean);
+
+function parsedJson(text, name) {
+  try {
+    return JSON.parse(text);
+  } catch {
+    throw new Error(`${name} must be JSON`);
+  }
+}
+
+// A call of the signed-in person: through the gateway, with their access token.
+const mine = (method, path, body) => ({ target: "gateway", method, path, body, bearer: true });
 
 // Each form's data-call names one of these: form values -> the request to make.
 const CALLS = {
@@ -81,6 +99,28 @@ const CALLS = {
     target: "gateway", method: "POST", path: "/v1/auth/token", body: { refresh_token: f.refresh_token.trim() },
   }),
   verifyAudit: () => ({ target: "audit", method: "GET", path: "/internal/v1/audit/verify" }),
+  myProfile: () => mine("GET", "/v1/identity/me"),
+  removeIdentifier: (f) => mine("DELETE", `/v1/identity/me/identifiers/${segment(f.id)}`),
+  myDevices: () => mine("GET", "/v1/identity/me/devices"),
+  removeDevice: (f) => mine("DELETE", `/v1/identity/me/devices/${segment(f.id)}`),
+  myCredentials: () => mine("GET", "/v1/identity/me/credentials"),
+  myCard: () => mine("GET", "/v1/identity/me/card"),
+  registerApplication: (f) => {
+    const body = { name: f.name, client_type: f.client_type, redirect_uris: lines(f.redirect_uris) };
+    if (f.jwk.trim()) body.jwk = parsedJson(f.jwk, "the public JWK");
+    if (f.key_proof.trim()) body.key_proof = f.key_proof.trim();
+    return mine("POST", "/v1/applications", body);
+  },
+  myApplications: (f) => mine("GET", f.id.trim() ? `/v1/applications/${segment(f.id)}` : "/v1/applications"),
+  registerAgent: (f) => mine("POST", "/v1/agents", {
+    name: f.name, description: f.description, signing_jwk: parsedJson(f.signing_jwk, "the signing JWK"),
+    encryption_jwk: parsedJson(f.encryption_jwk, "the encryption JWK"), key_proof: f.key_proof.trim(),
+  }),
+  myAgents: (f) => mine("GET", f.id.trim() ? `/v1/agents/${segment(f.id)}` : "/v1/agents"),
+  mySessions: () => mine("GET", "/v1/auth/sessions"),
+  revokeSession: (f) => mine("DELETE", `/v1/auth/sessions/${segment(f.id)}`),
+  revokeOtherSessions: () => mine("POST", "/v1/auth/sessions:revoke-all", { except_current: true }),
+  logout: () => ({ ...mine("POST", "/v1/auth/logout"), remember: () => signedOut() }),
   raw: (f) => {
     let body = null;
     if (f.body.trim()) {
@@ -104,13 +144,21 @@ async function fetchJson(url, options) {
   return { resp, data };
 }
 
+// Sends one call through the console; the service's answer ({status, body}), or null if there was none.
+// ``edge`` calls (signing in) and ``bearer`` calls (the person's own) always go to the gateway.
 async function makeCall(request) {
-  const target = $("target").value || request.target;
+  if (request.bearer && !person.accessToken) {
+    show("Not sent", "Sign in first (the Sign in tab)");
+    return null;
+  }
+  const target = (request.edge || request.bearer) ? "gateway" : ($("target").value || request.target);
   // The gateway is the public edge: no service token ever goes through it.
   const actAs = target === "gateway" ? NO_TOKEN : $("act-as").value;
   const call = { target, method: request.method, path: request.path, body: request.body ?? null,
                  as: actAs || null };
+  if (request.bearer) call.bearer = person.accessToken;
   const entry = { method: call.method, target, path: call.path, status: "failed", summary: "", body: null };
+  let reply = null;
   try {
     const { resp, data } = await fetchJson("/api/call", {
       method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(call),
@@ -119,6 +167,7 @@ async function makeCall(request) {
       entry.status = data.status;
       entry.summary = `${data.status} from ${target} in ${data.elapsed_ms} ms`;
       entry.body = data.body;
+      reply = { status: data.status, body: data.body };
       if (data.status < 300 && request.remember) request.remember(data.body);
     } else {
       entry.status = resp.status;
@@ -133,6 +182,7 @@ async function makeCall(request) {
   callHistory.unshift(entry);
   callHistory.length = Math.min(callHistory.length, HISTORY_LIMIT);
   renderHistory();
+  return reply;
 }
 
 function renderHistory() {
@@ -161,22 +211,26 @@ async function checkHealth() {
   }
 }
 
+const tabs = { sections: [], buttons: [] };
+
+function openTab(chosen) {
+  tabs.sections.forEach((section, i) => {
+    section.hidden = section !== chosen;
+    tabs.buttons[i].classList.toggle("active", section === chosen);
+  });
+}
+
 function setUpTabs() {
-  const sections = [...document.querySelectorAll("section[data-title]")];
-  const buttons = sections.map((section) => {
+  tabs.sections = [...document.querySelectorAll("section[data-title]")];
+  tabs.buttons = tabs.sections.map((section) => {
     const button = element("button", section.dataset.title);
     button.type = "button";
-    button.addEventListener("click", () => open(section));
+    button.disabled = "needsSignIn" in section.dataset;
+    button.addEventListener("click", () => openTab(section));
     return button;
   });
-  function open(chosen) {
-    sections.forEach((section, i) => {
-      section.hidden = section !== chosen;
-      buttons[i].classList.toggle("active", section === chosen);
-    });
-  }
-  $("tabs").append(...buttons);
-  open(sections[0]);
+  $("tabs").append(...tabs.buttons);
+  openTab(tabs.sections[0]);
 }
 
 function setUpForms() {
@@ -243,6 +297,132 @@ function setUpKeyProof() {
   });
 }
 
+// Signing in: send a code, read it from the dev inbox, verify it, and register if there is no account.
+
+function tokenSubject(accessToken) {
+  // For display only: the services verify the token; this page just reads whose it is.
+  const payload = accessToken.split(".")[1].replace(/-/g, "+").replace(/_/g, "/");
+  return JSON.parse(atob(payload)).sub;
+}
+
+function renderPerson() {
+  const signedIn = Boolean(person.accessToken);
+  $("signed-in").hidden = !signedIn;
+  $("signed-in-id").textContent = person.aalaiId || "";
+  tabs.sections.forEach((section, i) => {
+    if (!("needsSignIn" in section.dataset)) return;
+    tabs.buttons[i].disabled = !signedIn;
+    if (!signedIn && !section.hidden) openTab(tabs.sections.find((s) => s.dataset.title === "Sign in"));
+  });
+}
+
+function signedIn(tokens, aalaiId) {
+  person.accessToken = tokens.access_token;
+  person.refreshToken = tokens.refresh_token;
+  person.aalaiId = aalaiId || tokenSubject(tokens.access_token);
+  if (tokens.device_token) consoleDeviceToken = tokens.device_token;
+  registrationToken = null;
+  $("register-form").hidden = true;
+  renderPerson();
+}
+
+function signedOut() {
+  person.accessToken = person.refreshToken = person.aalaiId = null;
+  renderPerson();
+}
+
+const consoleDevice = () => (consoleDeviceToken ? { ...CONSOLE_DEVICE, device_token: consoleDeviceToken }
+                                                : { ...CONSOLE_DEVICE });
+const edge = (path, body) => ({ edge: true, target: "gateway", method: "POST", path, body });
+
+async function sendCode(form, purpose) {
+  const channel = form.elements.channel.value;
+  const destination = form.elements.destination.value;
+  const reply = await makeCall(edge("/v1/auth/otp/send", { channel, destination, purpose }));
+  return reply && reply.status === 202 ? reply.body.otp_id : null;
+}
+
+async function newestCode(destination) {
+  const reply = await makeCall(edge("/v1/auth/dev/inbox", { destination }));
+  return reply && reply.status === 200 && reply.body.codes.length ? reply.body.codes[0].code : null;
+}
+
+async function verifyCode(otpId, code) {
+  const reply = await makeCall(edge("/v1/auth/otp/verify", { otp_id: otpId, code, device: consoleDevice() }));
+  if (!reply || reply.status !== 200) return;
+  if (reply.body.status === "registration_required") {
+    registrationToken = reply.body.registration_token;
+    $("register-form").hidden = false;
+  } else {
+    signedIn(reply.body);
+  }
+}
+
+async function register(acceptTerms) {
+  const body = { registration_token: registrationToken, accept_terms: acceptTerms, device: consoleDevice() };
+  const reply = await makeCall(edge("/v1/users/register", body));
+  if (reply && reply.status === 201) {
+    signedIn(reply.body, reply.body.aalai_id);
+  } else if (reply && reply.status !== 422) { // anything but unaccepted terms has spent the token
+    registrationToken = null;
+    $("register-form").hidden = true;
+  }
+}
+
+async function refreshTokens() {
+  const reply = await makeCall(edge("/v1/auth/token", { refresh_token: person.refreshToken }));
+  if (reply && reply.status === 200) signedIn(reply.body, person.aalaiId);
+  else if (reply && reply.status === 401) signedOut(); // the session has ended
+}
+
+async function signOut() {
+  const reply = await makeCall(mine("POST", "/v1/auth/logout"));
+  if (reply && (reply.status === 204 || reply.status === 401)) signedOut();
+}
+
+function onSubmit(id, handler) {
+  $(id).addEventListener("submit", (event) => {
+    event.preventDefault();
+    handler(event.target.elements);
+  });
+}
+
+function setUpSignIn() {
+  const sendForm = $("otp-send-form");
+  const inbox = $("otp-inbox-form").elements;
+  const verify = $("otp-verify-form").elements;
+  onSubmit("otp-send-form", async () => {
+    const otpId = await sendCode(sendForm, "signin");
+    if (!otpId) return;
+    verify.otp_id.value = otpId;
+    verify.code.value = "";
+    inbox.destination.value = sendForm.elements.destination.value;
+  });
+  onSubmit("otp-inbox-form", async (fields) => {
+    const code = await newestCode(fields.destination.value);
+    if (code) verify.code.value = code;
+  });
+  onSubmit("otp-verify-form", (fields) => verifyCode(fields.otp_id.value.trim(), fields.code.value.trim()));
+  onSubmit("register-form", (fields) => register(fields.accept_terms.checked));
+  $("refresh-session").addEventListener("click", refreshTokens);
+  $("sign-out").addEventListener("click", signOut);
+
+  const add = $("add-identifier-form");
+  $("add-identifier-send").addEventListener("click", async () => {
+    if (!person.accessToken) {
+      show("Not sent", "Sign in first (the Sign in tab)");
+      return;
+    }
+    const otpId = await sendCode(add, "add_identifier");
+    if (!otpId) return;
+    add.elements.otp_id.value = otpId;
+    add.elements.code.value = (await newestCode(add.elements.destination.value)) || "";
+  });
+  onSubmit("add-identifier-form", (fields) => makeCall(mine("POST", "/v1/auth/identifiers", {
+    otp_id: fields.otp_id.value.trim(), code: fields.code.value.trim(),
+  })));
+}
+
 function setUpExamples() {
   const examples = [["mobile", "+91 98765 43210"], ["mobile", "09876543210"], ["mobile", "0091-98765-43210"],
                     ["email", "User@Example.COM "]];
@@ -272,5 +452,6 @@ setUpTabs();
 setUpForms();
 setUpExamples();
 setUpKeyProof();
+setUpSignIn();
 $("check-health").addEventListener("click", checkHealth);
 setUpSelects().catch((error) => show("The console did not answer", String(error)));

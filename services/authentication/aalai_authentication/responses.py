@@ -15,6 +15,7 @@ from .settings import AuthSettings
 REFRESH_COOKIE = "aalai_rt"
 REFRESH_COOKIE_PATH = "/v1/auth/token"
 NO_STORE = {"Cache-Control": "no-store", "Pragma": "no-cache"}  # RFC 6749 §5.1: tokens are never cached
+TOKEN_FIELDS = {"access_token", "token_type", "expires_in", "session_id", "refresh_token"}
 
 
 def _cookie_attributes(settings: AuthSettings) -> dict:
@@ -22,14 +23,18 @@ def _cookie_attributes(settings: AuthSettings) -> dict:
 
 
 def token_response(*, access_token: str, refresh_token: str, session_id: str, expires_in: int,
-                   delivery: Literal["body", "cookie"], settings: AuthSettings) -> JSONResponse:
+                   delivery: Literal["body", "cookie"], settings: AuthSettings, status_code: int = 200,
+                   extra: dict | None = None) -> JSONResponse:
+    """``extra`` adds fields beside the tokens (e.g. a new device's token); it may not replace one."""
     if delivery not in ("body", "cookie"):
         raise ValueError(f"unknown refresh token delivery {delivery!r}")
-    body = {"access_token": access_token, "token_type": "Bearer", "expires_in": expires_in,
+    if extra and extra.keys() & TOKEN_FIELDS:
+        raise ValueError(f"extra fields may not replace token fields: {sorted(extra.keys() & TOKEN_FIELDS)}")
+    body = {**(extra or {}), "access_token": access_token, "token_type": "Bearer", "expires_in": expires_in,
             "session_id": session_id}
     if delivery == "body":
         body["refresh_token"] = refresh_token
-    response = JSONResponse(body, headers=NO_STORE)
+    response = JSONResponse(body, status_code=status_code, headers=NO_STORE)
     if delivery == "cookie":
         # Kept for as long as the token can be used without a refresh; the server enforces it too.
         response.set_cookie(REFRESH_COOKIE, refresh_token, max_age=settings.refresh_idle_ttl_s,

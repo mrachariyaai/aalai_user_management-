@@ -174,7 +174,7 @@
           <h2>Refresh a session</h2>
           <p class="hint">POST /v1/auth/token (gateway), with the refresh token in the body. A refresh token works
             once: the reply carries the next one. Using an old one again within 5 seconds answers 409; later, it
-            signs the whole session out. Signing in arrives with Plan 2 Task 8.</p>
+            signs the whole session out. The Sign in tab refreshes its own session.</p>
           <label>Refresh token <textarea name="refresh_token" rows="3" required></textarea></label>
           <button>Refresh</button>
         </form>
@@ -188,29 +188,147 @@
         </form>
       </section>
 
-      <section data-title="My account">
-        <fieldset disabled>
-          <h2>My account</h2>
-          <p>Not available: needs sign-in, which arrives with Plan 2 Task 8.</p>
-          <p class="hint">It will call:</p>
-          <ul>
-            <li><code>GET /v1/identity/me</code> (profile and masked identifiers)</li>
-            <li><code>DELETE /v1/identity/me/identifiers/{credential_id}</code></li>
-            <li><code>GET /v1/identity/me/devices</code></li>
-            <li><code>DELETE /v1/identity/me/devices/{device_id}</code></li>
-            <li><code>GET /v1/identity/me/credentials</code> (verified-contact credentials)</li>
-            <li><code>GET /v1/identity/me/card</code> (Digital Identity Card)</li>
-            <li><code>POST /v1/applications</code> (register an application)</li>
-            <li><code>GET /v1/applications</code> (your applications)</li>
-            <li><code>POST /v1/agents</code> (register an agent)</li>
-            <li><code>GET /v1/agents</code> and <code>GET /v1/agents/{agent_id}</code> (your agents)</li>
-            <li><code>GET /v1/auth/sessions</code> (where you are signed in)</li>
-            <li><code>DELETE /v1/auth/sessions/{session_id}</code> and
-              <code>POST /v1/auth/sessions:revoke-all</code> (sign other sessions out)</li>
-            <li><code>POST /v1/auth/logout</code></li>
-          </ul>
-          <button type="button">Sign in</button>
-        </fieldset>
+      <section data-title="Sign in">
+        <p class="hint">Signs a person in through the gateway, as an AALAI app does. The access and refresh tokens
+          are kept in page memory only: reloading or closing the page forgets them.</p>
+        <form method="post" autocomplete="off" id="otp-send-form">
+          <h2>1. Send a code</h2>
+          <p class="hint">POST /v1/auth/otp/send (gateway). The answer is the same whether or not an account has
+            this identifier.</p>
+          <label>Channel <select name="channel"><option>mobile</option><option>email</option></select></label>
+          <label>Mobile number or email <input name="destination" required></label>
+          <button>Send code</button>
+        </form>
+        <form method="post" autocomplete="off" id="otp-inbox-form">
+          <h2>2. Read the dev inbox</h2>
+          <p class="hint">POST /v1/auth/dev/inbox (gateway): the codes sent to a destination in the last hour. It
+            exists in development only.</p>
+          <label>Mobile number or email <input name="destination" required></label>
+          <button>Read inbox</button>
+        </form>
+        <form method="post" autocomplete="off" id="otp-verify-form">
+          <h2>3. Verify the code</h2>
+          <p class="hint">POST /v1/auth/otp/verify (gateway). A code lasts five minutes and works once; five wrong
+            tries end it.</p>
+          <label>OTP id <input name="otp_id" required></label>
+          <label>Code <input name="code" required inputmode="numeric"></label>
+          <button>Verify</button>
+        </form>
+        <form method="post" autocomplete="off" id="register-form" hidden>
+          <h2>4. Register</h2>
+          <p class="hint">No account has this identifier yet. POST /v1/users/register (gateway) with the
+            registration token, which lasts ten minutes and works once.</p>
+          <label class="inline"><input type="checkbox" name="accept_terms">I accept the AALAI terms</label>
+          <button>Register</button>
+        </form>
+        <div class="panel" id="signed-in" hidden>
+          <h2>Signed in</h2>
+          <p>AALAI ID <code id="signed-in-id"></code></p>
+          <button type="button" id="refresh-session">Refresh tokens</button>
+          <button type="button" id="sign-out">Sign out</button>
+        </div>
+      </section>
+
+      <section data-title="My account" data-needs-sign-in>
+        <p class="hint">Each call goes through the gateway with the signed-in person's access token.</p>
+        <form method="post" autocomplete="off" data-call="myProfile">
+          <h2>Profile and identifiers</h2>
+          <p class="hint">GET /v1/identity/me (masked identifiers)</p>
+          <button>Get</button>
+        </form>
+        <form method="post" autocomplete="off" id="add-identifier-form">
+          <h2>Add an identifier</h2>
+          <p class="hint">POST /v1/auth/otp/send with purpose add_identifier (the dev inbox is read for you), then
+            POST /v1/auth/identifiers with the code.</p>
+          <label>Channel <select name="channel"><option>email</option><option>mobile</option></select></label>
+          <label>Mobile number or email <input name="destination" required></label>
+          <button type="button" id="add-identifier-send">Send code</button>
+          <label>OTP id <input name="otp_id" required></label>
+          <label>Code <input name="code" required inputmode="numeric"></label>
+          <button>Add identifier</button>
+        </form>
+        <form method="post" autocomplete="off" data-call="removeIdentifier">
+          <h2>Remove an identifier</h2>
+          <p class="hint">DELETE /v1/identity/me/identifiers/{credential_id}. The last one cannot be removed.</p>
+          <label>Credential ID <input name="id" required></label>
+          <button>Remove</button>
+        </form>
+        <form method="post" autocomplete="off" data-call="myDevices">
+          <h2>Devices</h2>
+          <p class="hint">GET /v1/identity/me/devices</p>
+          <button>Get</button>
+        </form>
+        <form method="post" autocomplete="off" data-call="removeDevice">
+          <h2>Revoke a device</h2>
+          <p class="hint">DELETE /v1/identity/me/devices/{device_id}. Its sessions are signed out.</p>
+          <label>Device ID <input name="id" required></label>
+          <button>Revoke</button>
+        </form>
+        <form method="post" autocomplete="off" data-call="myCredentials">
+          <h2>Verified-contact credentials</h2>
+          <p class="hint">GET /v1/identity/me/credentials</p>
+          <button>Get</button>
+        </form>
+        <form method="post" autocomplete="off" data-call="myCard">
+          <h2>Digital Identity Card</h2>
+          <p class="hint">GET /v1/identity/me/card</p>
+          <button>Get</button>
+        </form>
+        <form method="post" autocomplete="off" data-call="registerApplication">
+          <h2>Register an application</h2>
+          <p class="hint">POST /v1/applications. A key and its proof come from the Applications &amp; agents tab
+            (purpose application).</p>
+          <label>Name <input name="name" required></label>
+          <label>Client type <select name="client_type"><option>public</option><option>confidential</option>
+            </select></label>
+          <label>Redirect URIs (one per line) <textarea name="redirect_uris" rows="2" required></textarea></label>
+          <label>Public JWK (optional) <textarea name="jwk" rows="3"></textarea></label>
+          <label>Key proof (with a JWK) <textarea name="key_proof" rows="3"></textarea></label>
+          <button>Register</button>
+        </form>
+        <form method="post" autocomplete="off" data-call="myApplications">
+          <h2>Your applications</h2>
+          <p class="hint">GET /v1/applications, or GET /v1/applications/{client_id}</p>
+          <label>Client ID (optional) <input name="id"></label>
+          <button>Get</button>
+        </form>
+        <form method="post" autocomplete="off" data-call="registerAgent">
+          <h2>Register an agent</h2>
+          <p class="hint">POST /v1/agents. The proof is signed with the signing key (purpose agent).</p>
+          <label>Name <input name="name" required></label>
+          <label>Description <input name="description"></label>
+          <label>Signing JWK <textarea name="signing_jwk" rows="3" required></textarea></label>
+          <label>Encryption JWK <textarea name="encryption_jwk" rows="3" required></textarea></label>
+          <label>Key proof <textarea name="key_proof" rows="3" required></textarea></label>
+          <button>Register</button>
+        </form>
+        <form method="post" autocomplete="off" data-call="myAgents">
+          <h2>Your agents</h2>
+          <p class="hint">GET /v1/agents, or GET /v1/agents/{agent_id}</p>
+          <label>Agent ID (optional) <input name="id"></label>
+          <button>Get</button>
+        </form>
+        <form method="post" autocomplete="off" data-call="mySessions">
+          <h2>Where you are signed in</h2>
+          <p class="hint">GET /v1/auth/sessions</p>
+          <button>Get</button>
+        </form>
+        <form method="post" autocomplete="off" data-call="revokeSession">
+          <h2>Sign a session out</h2>
+          <p class="hint">DELETE /v1/auth/sessions/{session_id}</p>
+          <label>Session ID <input name="id" required></label>
+          <button>Sign out</button>
+        </form>
+        <form method="post" autocomplete="off" data-call="revokeOtherSessions">
+          <h2>Sign out everywhere else</h2>
+          <p class="hint">POST /v1/auth/sessions:revoke-all, keeping this session</p>
+          <button>Sign out the others</button>
+        </form>
+        <form method="post" autocomplete="off" data-call="logout">
+          <h2>Sign out</h2>
+          <p class="hint">POST /v1/auth/logout. This page then forgets the tokens.</p>
+          <button>Sign out</button>
+        </form>
       </section>
 
       <section data-title="Raw request">
