@@ -1,0 +1,16 @@
+{
+  "gateway": "http://127.0.0.1:9100",
+  "identity": "http://127.0.0.1:9101",
+  "authentication": "http://127.0.0.1:9102",
+  "user-profile": "http://127.0.0.1:9103",
+  "business-profile": "http://127.0.0.1:9104",
+  "tenancy": "http://127.0.0.1:9105",
+  "authorization": "http://127.0.0.1:9106",
+  "consent": "http://127.0.0.1:9107",
+  "data-vault": "http://127.0.0.1:9108",
+  "universal-access": "http://127.0.0.1:9109",
+  "notifications": "http://127.0.0.1:9110",
+  "events": "http://127.0.0.1:9111",
+  "audit": "http://127.0.0.1:9112",
+  "probe": "http://127.0.0.1:9199"
+}
