@@ -60,6 +60,7 @@ def test_longest_prefix_wins(env):
     assert resolve("/id/usr_1") == "identity"
     assert resolve("/v1/consents:search") == "consent"
     assert resolve("/.well-known/jwks.json") == "authentication"
+    assert resolve("/.well-known/did.json") == "identity"
     resp = env["client"].get("/v1/users/me?a=1&b=two")
     assert resp.status_code == 200
     assert resp.json() == {"service": "user-profile", "path": "/v1/users/me"}
