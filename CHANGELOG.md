@@ -5,6 +5,20 @@ All notable changes to the AALAI platform. The format follows
 [Semantic Versioning](https://semver.org/spec/v2.0.0.html). [FEATURES.md](FEATURES.md)
 lists what each component does and its current version.
 
+## [0.2.0-alpha.6] - 2026-12-31
+
+Plan 2, Task 6.
+
+### Added
+- **aalai-identity 0.5.0:**
+  - applications (`app_`) and agents (`agt_`) are identities with their own DIDs: the `did:key` of the application's key or the agent's signing key, else a `did:web`;
+  - `POST`/`GET /v1/applications`, `GET /v1/applications/{id}`, `POST`/`GET /v1/agents` and `GET /v1/agents/{id}`, for a signed-in person acting directly (not an agent, an application or a delegate), who sees only their own;
+  - registering a key needs a proof signed with it (`key_proof`), so nobody can claim someone else's key; a key belongs to one identity only (409 `key_in_use`);
+  - redirect URIs must be absolute `https` (plain `http` only for localhost), with no fragment or user info, 1 to 10 per application;
+  - `GET /internal/v1/clients/{id}` for the authentication service;
+  - the event `identity.created` and audit records for each registration, under the owner's pseudonym.
+- **aalai-dev-console 0.3.0:** an "Applications & agents" section with a client lookup and an in-browser helper that makes a test key and its proof (the private key never leaves the page).
+
 ## [0.2.0-alpha.5] - 2026-12-31
 
 Plan 2, Task 5.
@@ -107,6 +121,7 @@ This is the Plan 1 foundation: the service framework, the API gateway, and the e
   - internal APIs are blocked, and headers that clients could spoof are stripped.
 - Tooling: a local runner (`scripts/dev.sh`), cross-service end-to-end tests and CI.
 
+[0.2.0-alpha.6]: https://github.com/mrachariyaai/aalai_user_management-/compare/v0.2.0-alpha.5...v0.2.0-alpha.6
 [0.2.0-alpha.5]: https://github.com/mrachariyaai/aalai_user_management-/compare/v0.2.0-alpha.4...v0.2.0-alpha.5
 [0.2.0-alpha.4]: https://github.com/mrachariyaai/aalai_user_management-/compare/v0.2.0-alpha.3...v0.2.0-alpha.4
 [0.2.0-alpha.3]: https://github.com/mrachariyaai/aalai_user_management-/compare/v0.2.0-alpha.2...v0.2.0-alpha.3

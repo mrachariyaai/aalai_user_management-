@@ -1,6 +1,6 @@
 # AALAI Platform: Feature List
 
-Platform version: **0.2.0-alpha.5** (history in [CHANGELOG.md](CHANGELOG.md))
+Platform version: **0.2.0-alpha.6** (history in [CHANGELOG.md](CHANGELOG.md))
 
 ## Versioning
 
@@ -21,10 +21,10 @@ Platform version: **0.2.0-alpha.5** (history in [CHANGELOG.md](CHANGELOG.md))
 | --- | --- | --- | --- | --- |
 | `aalai-common` | Service framework (shared library) | 0.2.1 | Active | 0.1.0 |
 | `aalai-gateway` | API gateway (the only public entry point) | 0.2.0 | Active | 0.1.0 |
-| `aalai-identity` | PF-01 Identity | 0.4.0 | In progress (Plan 2) | 0.2.0-alpha.1 |
+| `aalai-identity` | PF-01 Identity | 0.5.0 | In progress (Plan 2) | 0.2.0-alpha.1 |
 | `aalai-events` | PF-11 Events | 0.1.0 | Core done | 0.1.0 |
 | `aalai-audit` | PF-12 Audit | 0.2.0 | Core done | 0.1.0 |
-| `aalai-dev-console` | Dev console (testing UI, dev only) | 0.2.0 | Active, grows each task | 0.2.0-alpha.4 |
+| `aalai-dev-console` | Dev console (testing UI, dev only) | 0.3.0 | Active, grows each task | 0.2.0-alpha.4 |
 
 Planned components:
 
@@ -99,8 +99,12 @@ The tag in brackets is the version that added the feature: `[component version �
   - The payload has no audience, so it can never pass as an access token.
   - `POST /v1/identity/card:verify` checks a card.
   - Verification accepts only ES256 with the expected `typ`, kid and issuer.
-- Planned in Plan 2:
-  - applications and agents.
+- `[0.5.0 · 0.2.0-alpha.6]` Applications and agents:
+  - each is an identity (`app_`, `agt_`) with a DID: the `did:key` of its public key, or a `did:web` for an application without a key;
+  - a signed-in person registers and lists their own (`/v1/applications`, `/v1/agents`); agents, applications and delegates cannot;
+  - registering a key needs a proof signed with that key, and a key belongs to one identity only;
+  - redirect URIs: absolute `https` (plain `http` only for localhost), no fragment or user info, 1 to 10;
+  - the authentication service looks clients up through `GET /internal/v1/clients/{id}`.
 
 ### Dev console (`aalai-dev-console`, dev only)
 
@@ -115,6 +119,7 @@ The tag in brackets is the version that added the feature: `[component version �
     - it never stores what you type, and it shows responses as plain text.
 - `[0.2.0 · 0.2.0-alpha.5]` A "Credentials & card" tab checks a pasted credential or card payload.
   - Sign-in and "my account" pages arrive with Plan 2 Tasks 7–8, and each later task adds its own section.
+- `[0.3.0 · 0.2.0-alpha.6]` An "Applications & agents" section: client lookup, and a helper that makes a test P-256 key and signs its registration proof in the browser.
 
 ### PF-02 Authentication (planned in Plan 2)
 

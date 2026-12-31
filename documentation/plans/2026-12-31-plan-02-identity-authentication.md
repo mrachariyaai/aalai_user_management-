@@ -516,11 +516,19 @@ tests build the app on `pg.create_database()` + `apply_migrations` with `MemoryK
     fragment, `https://…` or `http://localhost[:port]…` / `http://127.0.0.1[:port]…`.
     `confidential` needs `jwk` (its `private_key_jwt` key). DID: did:key from `jwk` if
     given, else did:web.
+  - Proof of possession (ruled during execution): a `jwk` (applications) or `signing_jwk`
+    (agents) comes with `key_proof`, a compact JWS signed by that key, header `alg` ES256,
+    `typ` `aalai-key-proof+jwt`, payload `aud` = the platform DID, `sub` = the registering
+    user's AALAI ID, `purpose` `application`|`agent`, integer `iat` within [now−300 s,
+    now+60 s]; any failure → 422 `invalid_key_proof`. A key belongs to one identity
+    (409 `key_in_use`). Only a direct user (`kind` user, no `act`) registers or reads
+    applications and agents (403 `user_required`).
   - `GET /v1/applications` and `GET /v1/applications/{id}` (SELF): the owner's only
     (others → 404).
-  - `POST /v1/agents` (SELF) `{"name", "description", "signing_jwk", "encryption_jwk"}` →
-    201 `{"agent_id", "did" (did:key from signing_jwk), "permissions": []}`; the encryption
-    key goes to `identities.encryption_jwk`.
+  - `POST /v1/agents` (SELF) `{"name", "description", "signing_jwk", "encryption_jwk",
+    "key_proof"}` → 201 `{"agent_id", "did" (did:key from signing_jwk), "permissions": []}`;
+    the encryption key goes to `identities.encryption_jwk`. `GET /v1/agents` and
+    `GET /v1/agents/{id}` (SELF): the owner's only (others → 404).
   - `GET /internal/v1/clients/{client_id}` (INTERNAL, `authentication`) → `{"client_id",
     "kind": "application"|"agent", "client_type", "redirect_uris", "jwks": [jwk],
     "trust_level", "status", "name"}`; 404 if unknown.
@@ -914,7 +922,8 @@ tests build the app on `pg.create_database()` + `apply_migrations` with `MemoryK
   - `test_pkce_required_and_verifier_checked`: `plain` and a wrong verifier → `invalid_grant`;
   - `test_code_second_redemption_revokes_first_session` (Review Focus 3);
   - `test_code_expires_after_60s`;
-  - `test_confidential_client_requires_valid_private_key_jwt`;
+  - `test_confidential_client_requires_valid_private_key_jwt` (test clients are registered
+    with a Task 6 `key_proof`, or through the fake identity client);
   - `test_client_assertion_jti_replay_rejected`;
   - `test_two_apps_get_same_sub_and_did`;
   - `test_agent_client_credentials_token_has_kind_agent_and_no_scopes`;
