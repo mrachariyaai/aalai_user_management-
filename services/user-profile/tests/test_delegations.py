@@ -305,6 +305,61 @@ def test_one_person_accepting_two_invites_of_one_adult_at_once_makes_one_link(en
     assert _rows(env, "select count(*) from dependents where status = 'active'") == [(0,)]
 
 
+def _accept_in_a_ring_at_once(env, monkeypatch, *, size, rounds):
+    """``rounds`` times, ``size`` new people, each with an account and an open invite, accept one another's invites at
+    once: each accepts the next one's, and the last accepts the first's. Each accept is held, with its grantor's row
+    locked, until every accept of the ring holds its own, so that all the links are inserted while those locks are
+    held. A link insert's foreign-key check then takes a key-share lock on the accepting person's own row, which the
+    accept before it in the ring holds as its grantor's. Every accept must still make its link."""
+    rings = []
+    for _ in range(rounds):
+        people = [_person(env) for _ in range(size)]
+        rings.append(([person for person, _ in people], [auth for _, auth in people],
+                      [_invite(env, auth) for _, auth in people]))
+    real, gate = delegations.lock_holder, {}
+
+    def lock_then_wait_for_the_ring(conn, holder_id):
+        real(conn, holder_id)
+        gate["locked"].append(holder_id)
+        gate["every_grantor_locked"].wait()
+
+    monkeypatch.setattr(delegations, "lock_holder", lock_then_wait_for_the_ring)
+    made = []
+    for ids, auths, invites in rings:
+        gate.update(locked=[], every_grantor_locked=Barrier(size, timeout=5))
+
+        def accept(i):
+            return _accept(env, auths[i], invites[(i + 1) % size]["invite_code"])
+
+        with ThreadPoolExecutor(max_workers=size) as pool:
+            replies = list(pool.map(accept, range(size)))
+        assert [r.status_code for r in replies] == [201] * size, [r.text for r in replies]
+        assert sorted(gate["locked"]) == sorted(ids)  # every accept was held there, its grantor locked
+        assert [r.json()["grantor"]["aalai_id"] for r in replies] == ids[1:] + ids[:1]
+        made += [(r.json()["link_id"], ids[i], ids[(i + 1) % size]) for i, r in enumerate(replies)]
+        assert sorted(map(tuple, _rows(env, "select id, holder_id, dependent_id from dependents"
+                                            " where type = 'family_delegate' and status = 'active'"))) == sorted(made)
+        assert sorted(map(tuple, _rows(env, "select accepted_link_id, dependent_id from delegation_invites"
+                                            " where accepted_link_id is not null"))) == sorted(
+            (link_id, grantor) for link_id, _, grantor in made)
+        assert sorted((e["link_id"], e["holder_id"], e["dependent_id"])
+                      for e in _outbox(env, "dependent.linked")) == sorted(made)
+
+
+def test_two_people_accepting_each_others_invites_at_once_both_get_a_link(env, monkeypatch):
+    """X accepts Y's invite while Y accepts X's. Each accept holds its grantor's ``users`` row, and its link insert
+    checks the ``holder_id`` foreign key with a key-share lock on the accepting person's own row: the row the other
+    accept holds. Were the grantor's lock to block that check, each accept would wait on the other, and PostgreSQL
+    would end one of them as a deadlock, a 500."""
+    _accept_in_a_ring_at_once(env, monkeypatch, size=2, rounds=5)
+
+
+def test_three_people_accepting_invites_in_a_ring_at_once_all_get_links(env, monkeypatch):
+    """A accepts B's invite, B accepts C's and C accepts A's, all at once. No two of them accept each other's
+    invites, yet each accept's foreign-key check needs the row that the accept before it holds."""
+    _accept_in_a_ring_at_once(env, monkeypatch, size=3, rounds=3)
+
+
 def test_either_side_can_end_the_link(env):
     adult, adult_auth = _person(env)
     first, first_auth = _person(env)

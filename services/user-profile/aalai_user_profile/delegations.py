@@ -8,7 +8,11 @@ cancelled or expired code gets one answer, 404 ``invite_not_found``. An invite i
 cancelled and not expired, by the app's clock, and only an open invite can be accepted or cancelled.
 
 Locks are taken in one order: an invite, then the adult's ``users`` row. Whatever a limit or an existing link decides
-is checked under the adult's lock, and a refusal raises before anything is written.
+is checked under the adult's lock, and a refusal raises before anything is written. The link insert then checks its
+foreign keys, which takes a key-share lock on the delegate's ``users`` row too. Another accept, of an invite the
+delegate made, may hold that row: two people accepting each other's invites at once, or a ring of them. The adult's
+row is held ``for no key update`` (``lock_holder``), which never blocks a key-share lock, so such accepts never wait on
+each other.
 """
 from __future__ import annotations
 

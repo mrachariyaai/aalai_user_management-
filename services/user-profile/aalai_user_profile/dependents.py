@@ -1,7 +1,9 @@
 """Links between people, in the ``dependents`` table: here, a guardian and the minor they added.
 
 Callers hold the guardian's ``users`` row (``lock_holder``) before they count or add links, so neither a limit nor
-an Idempotency-Key can be raced past.
+an Idempotency-Key can be raced past. The row is held ``for no key update``. That excludes every other ``lock_holder``
+and every change to the row, but not the key-share lock that a foreign-key check takes. A link insert checks both
+people's rows that way, so it never waits for anyone's ``lock_holder``.
 """
 from __future__ import annotations
 
@@ -17,8 +19,13 @@ _SELECT = ("select id, type, holder_id, dependent_id, status, verification_metho
 
 
 def lock_holder(conn: Connection, holder_id: str) -> None:
-    """Hold the person's ``users`` row until commit. It must exist: a lock on a missing row locks nothing."""
-    conn.execute(text("select 1 from users where id = :id for update"), {"id": holder_id}).one()
+    """Hold the person's ``users`` row until commit. It must exist: a lock on a missing row locks nothing.
+
+    ``for no key update`` conflicts with itself and with ``update_account``'s ``for update``, so whatever it guards is
+    checked by one request at a time. It does not conflict with a foreign-key check's key-share lock. With ``for
+    update``, two people accepting each other's invites at once would each hold the row that the other's link insert
+    checks, and wait on each other."""
+    conn.execute(text("select 1 from users where id = :id for no key update"), {"id": holder_id}).one()
 
 
 def count_guardian_links(conn: Connection, holder_id: str) -> int:
