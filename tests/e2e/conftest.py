@@ -26,10 +26,12 @@ PROBE = Path(__file__).with_name("probe_service.py")
 COMMANDS = {
     "events": [sys.executable, "-m", "aalai_events.main"],
     "audit": [sys.executable, "-m", "aalai_audit.main"],
+    "identity": [sys.executable, "-m", "aalai_identity.main"],
+    "authentication": [sys.executable, "-m", "aalai_authentication.main"],
     "probe": [sys.executable, str(PROBE)],
     "gateway": [sys.executable, "-m", "aalai_gateway.main"],
 }
-DATABASES = {"events": "aalaipf_events_test", "audit": "aalaipf_audit_test", "probe": "aalaipf_probe_test"}
+DATABASES = {name: f"aalaipf_{name}_test" for name in ("events", "audit", "identity", "authentication", "probe")}
 
 
 def _port_busy(url: str) -> bool:
@@ -124,12 +126,17 @@ def platform(pg, tmp_path_factory):
     env = {k: v for k, v in os.environ.items() if not k.startswith("AALAI_")}
     env.update({"AALAI_ENV": "test", "AALAI_SERVICES_FILE": str(SERVICES_FILE), "AALAI_KEYS_DIR": str(keys),
                 "AALAI_REDIS_URL": redis.url, "AALAI_OUTBOX_INTERVAL_S": "0.2", "PYTHONUNBUFFERED": "1",
+                # Tokens are issued and checked under the gateway's public address.
+                "AALAI_AUTH_ISSUER": DIRECTORY["gateway"],
                 "AALAI_GATEWAY_EXTRA_ROUTES": json.dumps([["/v1/probe", "probe"]])})
     p = Platform(root, env, db_urls, keys)
     try:
         p.start("events")
         p.start("audit")
         p.wait_for_subscription("audit")  # nothing may publish before audit is subscribed
+        p.start("identity")
+        p.start("authentication")
+        p.wait_for_subscription("authentication")  # device.revoked: published only to who has subscribed
         p.start("probe")
         p.start("gateway")
         yield p

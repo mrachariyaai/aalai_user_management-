@@ -8,13 +8,27 @@ universal access, notifications, events and audit.
 - Plans: `documentation/plans/`
 - Source specs: `documentation/source-specs/`
 
+## What the stack contains now
+
+| Service | Port | What it does |
+|---|---|---|
+| gateway | 8100 | The one public address: routing, rate limits, CORS for the portal origins |
+| identity | 8101 | AALAI IDs and DIDs, verified identifiers, devices, credentials and cards, applications and agents |
+| authentication | 8102 | One-time codes, passkeys, TOTP and recovery, QR login, sessions, OpenID Connect provider |
+| events | 8111 | Event broker: services publish through their outbox, subscribers are sent to |
+| audit | 8112 | Hash-chained, append-only audit log; personal fields kept apart, erasable |
+
+The other Phase 1 services (profiles, tenancy, authorization, consent, data vault, universal
+access, notifications) are not built yet. Until notifications is, one-time codes are not sent:
+outside prod they are read from the dev inbox (`POST /v1/auth/dev/inbox`).
+
 ## Development setup
 
 ```bash
 /usr/bin/python3.10 -m venv .venv
 .venv/bin/pip install -r requirements-dev.txt
 .venv/bin/pip install -e shared/python/aalai_common -e services/events -e services/audit -e services/identity \
-  -e gateway -e tools/dev-console
+  -e services/authentication -e gateway -e tools/dev-console
 .venv/bin/pytest            # unit + service tests
 .venv/bin/pytest -m e2e     # cross-service tests (launch real processes)
 ```
@@ -24,10 +38,21 @@ PostgreSQL 18 cluster (`initdb`, socket only; set `AALAI_PG_BIN` if the binaries
 `/usr/lib/postgresql/18/bin`) and the E2E tests a throwaway `redis-server`. The E2E tests run the
 real service processes on ports 9100–9112 and 9199 (`shared/security/services.test.json`).
 
+```bash
+.venv/bin/pytest -m e2e -v      # all E2E tests
+.venv/bin/pytest -m e2e -v -s   # also prints the measured sign-out times
+```
+
+The E2E tests need those ports free and can run while the dev stack (ports 81xx) is up. They go
+through the gateway and cover: registration with a one-time code and its audit records, sign-out and
+device revocation across services, QR login, one AALAI ID and DID in two applications, passkeys,
+and event delivery to the audit chain. `tests/test_service_boundaries.py` (part of the plain
+`pytest` run) fails if a service imports another service's package.
+
 ## Running locally
 
 ```bash
-scripts/dev.sh start            # keys, migrations, then events, audit, identity and gateway
+scripts/dev.sh start            # keys, migrations, then events, audit, identity, authentication, gateway
 scripts/dev.sh status           # up/down per service
 curl -s localhost:8100/readyz   # the gateway's view of every upstream
 scripts/dev.sh stop             # stops only the processes dev.sh started
@@ -61,7 +86,8 @@ scripts/dev.sh start                              # the services it talks to
   external ids, read DID documents, compute pseudonyms, and verify the audit chain.
 - Send any raw request, choosing the target service and the caller to act as ("(no token)" to see
   a 401). Service tokens are never sent through the gateway.
-- "My account" stays disabled until sign-in arrives (Plan 2 Tasks 7-8).
+- Register and sign in (one-time code, passkey, TOTP, recovery, QR); "MFA" and "My account" open
+  once signed in.
 
 It refuses to start with `AALAI_ENV=prod` or on a non-loopback `AALAI_HOST`, and answers only
 requests addressed to a loopback name. `AALAI_PORT` and `AALAI_GATEWAY_URL` change the port and the
