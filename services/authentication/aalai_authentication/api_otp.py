@@ -6,11 +6,11 @@ whether it has an account.
 """
 from __future__ import annotations
 
-from typing import Literal
+from typing import Any, Literal
 
 from fastapi import APIRouter, Depends, Request
 from fastapi.responses import JSONResponse
-from pydantic import BaseModel, Field
+from pydantic import BaseModel
 
 from aalai_common.access import AccessClass, access
 from aalai_common.context import RequestContext
@@ -46,7 +46,7 @@ class VerifyBody(BaseModel):
 
 class RegisterBody(BaseModel):
     registration_token: str
-    accept_terms: bool | None = Field(None, strict=True)  # only JSON true accepts
+    accept_terms: Any = None  # taken as sent: anything but JSON true is 422 terms_not_accepted
     device: DeviceInfo | None = None
     refresh_delivery: Literal["body", "cookie"] = "body"
 
@@ -72,7 +72,7 @@ def _verified(request: Request, ctx: RequestContext, otp_id: str, code: str, pur
     """Use the code; a refused one is audited, and recorded as a failed sign-in when signing in."""
     state = request.app.state
     try:
-        return state.otp.verify(otp_id, code, purpose)
+        return state.otp.verify(otp_id, code, purpose, ip=ctx.ip)
     except (InvalidOtp, OtpLocked) as refused:
         with unit_of_work(state.db, ctx) as uow:
             # A client-chosen otp_id is recorded only if it is one: any other text could be personal.
@@ -82,7 +82,7 @@ def _verified(request: Request, ctx: RequestContext, otp_id: str, code: str, pur
             if sign_in:
                 record_login(uow, identity_id=None, method=METHOD, result="failure", reason=refused.code,
                              now=utc(state.clock))
-            if isinstance(refused, OtpLocked) and refused.locked_now:
+            if refused.alarm:
                 uow.emit("security.detected", {"kind": "otp_lockout", "severity": "medium"})
         raise
 

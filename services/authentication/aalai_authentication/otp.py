@@ -8,9 +8,14 @@ entry. A right code works only for the request that first marks it used (``setnx
 verifies sign in once.
 
 Every destination is keyed by the blind index of its normalized spelling, so all spellings of
-one number or address share its limits: 5 sends per 15 minutes and 30 s between sends; 10 failed
-codes in an hour lock it for 15 minutes. A client IP may ask for 30 codes an hour. Windows are
-fixed and aligned to the clock, as the gateway's are.
+one number or address share its limits: 5 sends per 15 minutes and 30 s between sends. A client IP
+may ask for 30 codes an hour. Windows are fixed and aligned to the clock, as the gateway's are.
+
+Wrong codes lock out the client, not the destination, so nobody can lock a person out of their own
+account: 10 failed codes for one destination from one client IP in an hour lock that IP out of
+that destination (sending and verifying) for 15 minutes, and its count starts again from zero.
+The failures for a destination from every IP only raise the alarm: the 10th in an hour emits
+``security.detected`` ``otp_lockout`` once.
 
 Without the KV nothing is sent or accepted: 503 ``otp_store_unavailable``. Codes and
 destinations never reach logs, events, audit records or error messages.
@@ -62,21 +67,25 @@ def normalize_destination(channel: str, value: str) -> str:
 
 
 class InvalidOtp(AalaiError):
-    """Wrong, expired, unknown, already used or meant for something else: all answer alike."""
+    """Wrong, expired, unknown, already used or meant for something else: all answer alike.
+
+    ``alarm``: this failure was the one that raises the destination's alarm.
+    """
 
     default_code, default_status = "invalid_otp", 400
 
-    def __init__(self):
+    def __init__(self, *, alarm: bool = False):
         super().__init__(message="The code is not valid; ask for a new one if it has expired")
+        self.alarm = alarm
 
 
 class OtpLocked(RateLimited):
-    """Too many wrong codes for this destination. ``locked_now``: this failure set the lock."""
+    """Too many wrong codes for this destination from this client IP. ``alarm`` as for ``InvalidOtp``."""
 
-    def __init__(self, retry_after: int, *, locked_now: bool = False):
+    def __init__(self, retry_after: int, *, alarm: bool = False):
         super().__init__("otp_locked", "Too many wrong codes; try again later",
                          details={"retry_after": retry_after})
-        self.locked_now = locked_now
+        self.alarm = alarm
 
 
 def _rate_limited(retry_after: int) -> RateLimited:
@@ -125,9 +134,10 @@ def _window(now: float, length_s: int) -> tuple[int, int]:
 
 
 class OtpLimits:
-    """How often a destination and an IP may be sent codes, and the lock on a guessed-at destination.
+    """How often a destination and an IP may be sent codes, and the lock on an IP guessing at one.
 
-    ``index`` arguments are blind indexes of destinations (``OtpStore.index``).
+    ``index`` arguments are blind indexes of destinations (``OtpStore.index``); IPs are kept as
+    blind indexes too, so no IP is in clear in the KV either.
     """
 
     def __init__(self, kv: FailClosedKV, index_key: bytes, clock: Callable[[], float]):
@@ -146,19 +156,21 @@ class OtpLimits:
         self.kv.set(key, until, seconds)  # past its time by this clock: the KV expiry only cleans up
         return 0
 
-    def check_lock(self, index: str) -> None:
-        """429 ``otp_locked`` while the destination is locked."""
-        until, now = self.kv.get(f"otp-dest:{index}:lock"), self.clock()
+    def _client(self, ip: str | None) -> str:
+        return blind_index(self.index_key, f"ip:{ip or 'unknown'}")
+
+    def check_lock(self, index: str, ip: str | None) -> None:
+        """429 ``otp_locked`` while this IP is locked out of the destination."""
+        until, now = self.kv.get(f"otp-dest:{index}:ip:{self._client(ip)}:lock"), self.clock()
         if until is not None and float(until) > now:
             raise OtpLocked(math.ceil(float(until) - now))
 
     def check_send(self, index: str, ip: str | None) -> None:
         """Count a send; 429 ``otp_locked`` or ``rate_limited`` (with ``retry_after``) if it may not go."""
-        self.check_lock(index)
+        self.check_lock(index, ip)
         now = self.clock()
         window, retry = _window(now, IP_WINDOW_S)
-        client = blind_index(self.index_key, f"ip:{ip or 'unknown'}")  # no IP in clear in the KV either
-        if self.kv.incr(f"otp-ip:{client}:sends:{window}", IP_WINDOW_S + 1) > IP_SENDS:
+        if self.kv.incr(f"otp-ip:{self._client(ip)}:sends:{window}", IP_WINDOW_S + 1) > IP_SENDS:
             raise _rate_limited(retry)
         wait = self._hold(f"otp-dest:{index}:cooldown", RESEND_AFTER_S, now)
         if wait:
@@ -167,12 +179,20 @@ class OtpLimits:
         if self.kv.incr(f"otp-dest:{index}:sends:{window}", DESTINATION_WINDOW_S + 1) > DESTINATION_SENDS:
             raise _rate_limited(retry)
 
-    def record_failure(self, index: str) -> bool:
-        """Count a failed code for the destination; ``True`` if this failure locked it."""
+    def record_failure(self, index: str, ip: str | None) -> InvalidOtp | OtpLocked:
+        """Count a failed code for the destination from this IP: the refusal to answer it with."""
         now = self.clock()
         window, _ = _window(now, FAILURE_WINDOW_S)
-        failures = self.kv.incr(f"otp-dest:{index}:failures:{window}", FAILURE_WINDOW_S + 1)
-        return failures >= LOCK_AFTER_FAILURES and self._hold(f"otp-dest:{index}:lock", LOCK_S, now) == 0
+        # All IPs together only raise the alarm, once a window: locking the destination itself
+        # would let anyone lock its owner out.
+        alarm = self.kv.incr(f"otp-dest:{index}:failures:{window}", FAILURE_WINDOW_S + 1) == LOCK_AFTER_FAILURES
+        client = f"otp-dest:{index}:ip:{self._client(ip)}"
+        if self.kv.incr(f"{client}:failures:{window}", FAILURE_WINDOW_S + 1) < LOCK_AFTER_FAILURES:
+            return InvalidOtp(alarm=alarm)
+        held = self._hold(f"{client}:lock", LOCK_S, now)
+        # Counted afresh after a lock, so one more failure once it is over does not lock again.
+        self.kv.delete(f"{client}:failures:{window}")
+        return OtpLocked(held or LOCK_S, alarm=alarm)
 
 
 @dataclass(frozen=True)
@@ -215,10 +235,10 @@ class OtpStore:
         self.kv.set(f"otp:{otp_id}", json.dumps(record), self.ttl_s)
         return otp_id, code
 
-    def verify(self, otp_id: str, code: str, purpose: str) -> OtpClaim:
-        """Use the code: 400 ``InvalidOtp``, or 429 ``OtpLocked`` for a locked destination."""
+    def verify(self, otp_id: str, code: str, purpose: str, *, ip: str | None) -> OtpClaim:
+        """Use the code: 400 ``InvalidOtp``, or 429 ``OtpLocked`` while ``ip`` is locked out of its destination."""
         record = self._live(otp_id)
-        self.limits.check_lock(record["index"])
+        self.limits.check_lock(record["index"], ip)
         # The counter outlives the entry and is never reset, so requests that read the entry before
         # it was deleted cannot start counting again.
         attempts = self.kv.incr(f"otp:{otp_id}:attempts", self.ttl_s)
@@ -228,9 +248,7 @@ class OtpStore:
         if record["purpose"] != purpose or not hmac.compare_digest(record["code_hmac"], self._digest(otp_id, code)):
             if attempts >= self.max_attempts:
                 self.kv.delete(f"otp:{otp_id}")
-            if self.limits.record_failure(record["index"]):
-                raise OtpLocked(LOCK_S, locked_now=True)
-            raise InvalidOtp()
+            raise self.limits.record_failure(record["index"], ip)
         if not self.kv.setnx(f"otp:{otp_id}:used", "1", self.ttl_s):
             raise InvalidOtp()  # a racing request with the same code used it first
         self.kv.delete(f"otp:{otp_id}")

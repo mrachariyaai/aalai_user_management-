@@ -22,6 +22,7 @@ from fake_identity import FakeIdentity
 MOBILES = ["+91 98765 43210", "09876543210", "9876543210", "0091-98765-43210"]  # one number, four spellings
 EMAILS = ["User@Example.COM ", "user@example.com"]  # one address
 CLIENT_IP, CLIENT_UA = "203.0.113.7", "TestPhone/1.0"
+ATTACKER, OTHER_IP = "198.51.100.66", "198.51.100.77"
 PHONE = {"X-Forwarded-For": CLIENT_IP, "User-Agent": CLIENT_UA}
 TOKEN_FIELDS = {"access_token", "token_type", "expires_in", "session_id", "refresh_token"}
 LOGIN_FIELDS = "identity_id, method, result, reason, device_id, ip, user_agent"
@@ -78,15 +79,16 @@ def _inbox(env, destination, client=None) -> list[dict]:
     return resp.json()["codes"]
 
 
-def _otp(env, destination, *, purpose="signin", client=None) -> tuple[str, str]:
+def _otp(env, destination, *, purpose="signin", ip=None, client=None) -> tuple[str, str]:
     """A new OTP for ``destination``: its id, and the code the dev inbox received."""
-    resp = _send(env, destination, purpose=purpose, client=client)
+    resp = _send(env, destination, purpose=purpose, ip=ip, client=client)
     assert resp.status_code == 202, resp.text
     return resp.json()["otp_id"], _inbox(env, destination, client)[0]["code"]
 
 
-def _verify(env, otp_id, code, *, client=None, headers=None, **body):
-    return (client or env["client"]).post("/v1/auth/otp/verify", headers=headers or {},
+def _verify(env, otp_id, code, *, client=None, headers=None, ip=None, **body):
+    headers = {**(headers or {}), **({"X-Forwarded-For": ip} if ip else {})}
+    return (client or env["client"]).post("/v1/auth/otp/verify", headers=headers,
                                           json={"otp_id": otp_id, "code": code, **body})
 
 
@@ -215,37 +217,67 @@ def test_five_wrong_codes_kill_the_otp(env):
     assert [r["result"] for r in _logins(env)] == ["failure"] * 10 + ["success"]
 
 
+def _lock_out(env, ip) -> tuple[tuple, tuple]:
+    """Ten wrong codes from ``ip`` for MOBILES[0], the tenth answered 429; two OTPs are still alive."""
+    first = _otp(env, MOBILES[0], ip=ip)
+    for _ in range(5):
+        assert _code(_verify(env, first[0], _wrong(first[1]), ip=ip)) == "invalid_otp"
+    _later(env, 31)
+    second = _otp(env, MOBILES[1], ip=ip)
+    for _ in range(4):
+        assert _code(_verify(env, second[0], _wrong(second[1]), ip=ip)) == "invalid_otp"
+    assert _events(env, "security.detected") == []
+    _later(env, 31)
+    third = _otp(env, MOBILES[2], ip=ip)
+    locked = _verify(env, third[0], _wrong(third[1]), ip=ip)
+    assert (locked.status_code, _code(locked)) == (429, "otp_locked")
+    assert locked.headers["retry-after"] == "900"
+    return second, third
+
+
 def test_destination_lockout_after_10_failures_raises_security_event(env):
     _at_hour_start(env)
     _person(env, MOBILES[0])
-    first = _otp(env, MOBILES[0])
-    for _ in range(5):
-        _verify(env, first[0], _wrong(first[1]))
-    _later(env, 31)
-    second = _otp(env, MOBILES[1])
-    for _ in range(4):
-        assert _code(_verify(env, second[0], _wrong(second[1]))) == "invalid_otp"
-    assert _events(env, "security.detected") == []
-    _later(env, 31)
-    third = _otp(env, MOBILES[2])
-    locked = _verify(env, third[0], _wrong(third[1]))  # the tenth failure for this number
-    assert (locked.status_code, _code(locked)) == (429, "otp_locked")
-    assert locked.headers["retry-after"] == "900"
+    second, third = _lock_out(env, ATTACKER)
     assert _events(env, "security.detected") == [{"kind": "otp_lockout", "severity": "medium"}]
-
-    right = _verify(env, second[0], second[1])  # even the right code waits
+    right = _verify(env, *second, ip=ATTACKER)  # even the right code waits
     assert (right.status_code, _code(right)) == (429, "otp_locked")
     assert 0 < int(right.headers["retry-after"]) <= 900
-    resend = _send(env, MOBILES[3])
+    resend = _send(env, MOBILES[3], ip=ATTACKER)  # however the number is spelt
     assert (resend.status_code, _code(resend)) == (429, "otp_locked")
-    assert _send(env, "user@example.com").status_code == 202  # other destinations are not locked
+    assert _send(env, "user@example.com", ip=ATTACKER).status_code == 202  # other destinations are not locked
     assert _audits(env, "auth.otp.failed")[-2:] == [
         (None, "anonymous", "otp", third[0], "denied", "otp_locked", {}),
         (None, "anonymous", "otp", second[0], "denied", "otp_locked", {})]
 
+    _later(env, 31)
+    other = _otp(env, MOBILES[0], ip=OTHER_IP)
+    assert _code(_verify(env, other[0], _wrong(other[1]), ip=OTHER_IP)) == "invalid_otp"
+    assert len(_events(env, "security.detected")) == 1  # one alarm for the number in this hour
     _later(env, 901)
-    assert _verify(env, *_otp(env, MOBILES[0])).status_code == 200
-    assert len(_events(env, "security.detected")) == 2  # the lockout, and the new device signing in
+    assert _verify(env, *_otp(env, MOBILES[0], ip=ATTACKER), ip=ATTACKER).status_code == 200
+
+
+def test_lockout_from_one_ip_does_not_lock_the_destination_for_others(env):
+    _at_hour_start(env)
+    person = _person(env, MOBILES[0])
+    second, _ = _lock_out(env, ATTACKER)
+    _later(env, 31)
+    resp = _verify(env, *_otp(env, MOBILES[3], ip=CLIENT_IP), ip=CLIENT_IP)
+    assert resp.status_code == 200, resp.text
+    assert _claims(resp.json()["access_token"])["sub"] == person
+    assert _code(_verify(env, *second, ip=ATTACKER)) == "otp_locked"  # the attacker still is locked out
+
+
+def test_lock_does_not_rearm_on_one_failure_after_expiry(env):
+    _at_hour_start(env)
+    _person(env, MOBILES[0])
+    _lock_out(env, ATTACKER)
+    _later(env, 901)  # the lock is over; the hour of the ten failures is not
+    otp_id, code = _otp(env, MOBILES[0], ip=ATTACKER)
+    wrong = _verify(env, otp_id, _wrong(code), ip=ATTACKER)
+    assert (wrong.status_code, _code(wrong)) == (400, "invalid_otp")
+    assert _verify(env, otp_id, code, ip=ATTACKER).status_code == 200
 
 
 def test_send_limits_per_destination_and_ip_with_cooldown(env):
@@ -380,12 +412,18 @@ def test_signin_unknown_destination_gets_registration_token(env):
     assert _code(_verify(env, otp_id, code)) == "invalid_otp"  # the OTP is spent
 
 
+@pytest.mark.parametrize("terms", [{"accept_terms": False}, {}, {"accept_terms": None}, {"accept_terms": "true"},
+                                   {"accept_terms": 1}], ids=["false", "missing", "null", "string", "one"])
+def test_register_refuses_unless_terms_are_accepted(env, terms):
+    token = _registration_token(env, "new@example.com")
+    refused = env["client"].post("/v1/users/register", json={"registration_token": token, **terms})
+    assert (refused.status_code, _code(refused)) == (422, "terms_not_accepted")
+    assert _register(env, token).status_code == 201  # a refusal does not spend the token
+
+
 def test_register_creates_identity_and_tokens_and_token_is_single_use(env):
-    identity, c = env["identity"], env["client"]
+    identity = env["identity"]
     token = _registration_token(env, "+91 91234 56789")
-    for terms in ({"accept_terms": False}, {}):
-        refused = c.post("/v1/users/register", json={"registration_token": token, **terms})
-        assert (refused.status_code, _code(refused)) == (422, "terms_not_accepted")
     resp = _register(env, token, headers=PHONE, device={"name": "Phone"})
     assert resp.status_code == 201, resp.text
     body = resp.json()
