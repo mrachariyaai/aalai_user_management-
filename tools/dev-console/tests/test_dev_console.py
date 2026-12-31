@@ -145,6 +145,23 @@ def test_user_profile_tab_edits_account_and_preferences():
     assert "<option>PATCH</option>" in raw[:raw.index("</form>")]
 
 
+def test_vault_sections_tab_records_as_data_vault():
+    static = REPO_ROOT / "tools" / "dev-console" / "aalai_dev_console" / "static"
+    page, script = (static / "index.html").read_text(), (static / "app.js").read_text()
+    section = page[page.index('<section data-title="Vault sections">'):]  # a service's call: no sign-in
+    section = section[:section.index("</section>")]
+    assert re.findall(r'data-call="([A-Za-z]+)"', section) == ["recordSection"]
+    assert "PUT /internal/v1/vault-sections" in section and '"Act as" to data-vault' in section
+    for name in ("identity_id", "section", "version"):
+        assert f'name="{name}"' in section, name
+    for section_name in ("basic", "lifestyle", "shopping", "location", "family"):
+        assert f"<option>{section_name}</option>" in section, section_name
+    call = script[script.index("  recordSection: "):]
+    call = call[:call.index("}),")]
+    assert 'target: "user-profile", method: "PUT", path: "/internal/v1/vault-sections"' in call
+    assert "version: Number(f.version)" in call
+
+
 def test_mfa_tab_enrols_totp_and_sign_in_answers_the_mfa_step():
     static = REPO_ROOT / "tools" / "dev-console" / "aalai_dev_console" / "static"
     page, script = (static / "index.html").read_text(), (static / "app.js").read_text()

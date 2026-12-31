@@ -120,6 +120,10 @@ const CALLS = {
     if (f.opt_outs) body.notification_opt_outs = f.opt_outs === "none" ? [] : f.opt_outs.split(",");
     return mine("PATCH", "/v1/users/me/preferences", body);
   },
+  recordSection: (f) => ({
+    target: "user-profile", method: "PUT", path: "/internal/v1/vault-sections",
+    body: { identity_id: f.identity_id.trim(), section: f.section, version: Number(f.version) },
+  }),
   removeIdentifier: (f) => mine("DELETE", `/v1/auth/identifiers/${segment(f.id)}`),
   myDevices: () => mine("GET", "/v1/identity/me/devices"),
   removeDevice: (f) => mine("DELETE", `/v1/identity/me/devices/${segment(f.id)}`),

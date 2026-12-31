@@ -554,6 +554,21 @@
         </form>
       </section>
 
+      <section data-title="Vault sections">
+        <p class="hint">What data-vault tells user-profile: which vault sections a person has filled. Set
+          "Act as" to data-vault first.</p>
+        <form method="post" autocomplete="off" data-call="recordSection">
+          <h2>Record a vault section</h2>
+          <p class="hint">PUT /internal/v1/vault-sections. A name and a version, never the content.</p>
+          <label>AALAI ID <input name="identity_id" required placeholder="usr_..."></label>
+          <label>Section <select name="section">
+            <option>basic</option><option>lifestyle</option><option>shopping</option><option>location</option>
+            <option>family</option></select></label>
+          <label>Version <input name="version" type="number" min="1" step="1" value="1" required></label>
+          <button>Record</button>
+        </form>
+      </section>
+
       <section data-title="OIDC">
         <p class="hint">Plays a third-party application signing a person in with AALAI (authorization code with
           PKCE), and an agent getting a token for itself (client credentials). AALAI's own apps sign in on the Sign

@@ -7,7 +7,7 @@ from aalai_common.ids import is_valid_id
 from aalai_common.subscriber import EventHandler
 from aalai_common.uow import UoW
 
-from .accounts import AccountStore
+from .accounts import AccountStore, create_if_missing
 
 
 def user_registered_handler(accounts: AccountStore) -> EventHandler:
@@ -19,7 +19,6 @@ def user_registered_handler(accounts: AccountStore) -> EventHandler:
         identity_id = event.data.get("identity_id")
         if not is_valid_id(identity_id, "usr"):
             raise ValidationFailed("invalid_user_event", "Event data needs the person's identity_id")
-        if accounts.ensure(uow.conn, identity_id):
-            uow.audit("user_profile.account.created", details={"trigger": "user.registered"})
+        create_if_missing(uow, accounts, identity_id, "user.registered")
 
     return on_user_registered

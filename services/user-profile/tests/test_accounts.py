@@ -157,7 +157,7 @@ def test_account_rows_are_encrypted_and_bound_to_their_identity(env):
 
 def test_me_shows_no_contact_identifiers(env):
     body = _me(env, new_id("usr")).json()
-    assert set(body) == READ_KEYS
+    assert set(body) == READ_KEYS | {"sections"}
     assert set(body["preferences"]) == set(DEFAULTS["preferences"])
 
 

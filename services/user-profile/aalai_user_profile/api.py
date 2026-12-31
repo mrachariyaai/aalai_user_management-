@@ -8,8 +8,9 @@ from aalai_common.context import RequestContext
 from aalai_common.uow import UoW, unit_of_work
 
 from . import rules
-from .accounts import AccountStore
+from .accounts import AccountStore, create_if_missing
 from .principal import direct_user
+from .sections import list_sections
 
 router = APIRouter()
 
@@ -33,9 +34,10 @@ class PreferenceChanges(BaseModel):
     notification_opt_outs: list | None = None
 
 
-def _ensure(uow: UoW, accounts: AccountStore) -> None:
-    if accounts.ensure(uow.conn, uow.ctx.principal.sub):
-        uow.audit("user_profile.account.created", details={"trigger": "request"})
+def _read(uow: UoW, accounts: AccountStore) -> dict:
+    """What a person sees of their account, with the vault sections recorded for them."""
+    identity_id = uow.ctx.principal.sub
+    return {**accounts.read(uow.conn, identity_id), "sections": list_sections(uow.conn, identity_id)}
 
 
 @router.get("/v1/users/me")
@@ -43,8 +45,8 @@ def me(request: Request, ctx: RequestContext = Depends(direct_user)):
     """The person's account. Created here if their registration has not arrived (or never will)."""
     accounts = request.app.state.accounts
     with unit_of_work(request.app.state.db, ctx) as uow:
-        _ensure(uow, accounts)
-        return accounts.read(uow.conn, ctx.principal.sub)
+        create_if_missing(uow, accounts, ctx.principal.sub, "request")
+        return _read(uow, accounts)
 
 
 @router.patch("/v1/users/me")
@@ -66,9 +68,9 @@ def _edit(request: Request, ctx: RequestContext, body: BaseModel, checks: dict, 
     accounts = request.app.state.accounts
     identity_id = ctx.principal.sub
     with unit_of_work(request.app.state.db, ctx) as uow:
-        _ensure(uow, accounts)
+        create_if_missing(uow, accounts, identity_id, "request")
         fields = update(uow.conn, identity_id, changes)
         if fields:
             uow.emit("profile.updated", {"identity_id": identity_id, "fields": fields})
             uow.audit(action, details={"fields": fields})
-        return accounts.read(uow.conn, identity_id)
+        return _read(uow, accounts)

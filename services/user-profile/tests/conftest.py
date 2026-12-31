@@ -12,7 +12,7 @@ from aalai_user_profile import MIGRATIONS_DIR
 from aalai_user_profile.main import build_app
 from aalai_user_profile.settings import UserProfileSettings
 
-SERVICES = ["user-profile", "identity", "authentication", "audit", "events", "authorization", "probe"]
+SERVICES = ["user-profile", "identity", "authentication", "audit", "events", "authorization", "data-vault", "probe"]
 
 
 @pytest.fixture

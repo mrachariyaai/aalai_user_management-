@@ -8,6 +8,7 @@ from sqlalchemy import text
 from sqlalchemy.engine import Connection
 
 from aalai_common.keys import FieldCipher, LocalKeyManager
+from aalai_common.uow import UoW
 
 ACCOUNT_KEY_LABEL = "user-profile:account:v1"
 DEFAULT_ACCOUNT = {"display_name": None, "preferred_language": "en"}
@@ -29,7 +30,7 @@ class AccountStore:
 
     def ensure(self, conn: Connection, identity_id: str) -> bool:
         """Create the person's rows with the defaults, if missing. True only when this call created the
-        account: the caller then audits ``user_profile.account.created`` in the same unit of work."""
+        account: it must then be audited, which ``create_if_missing`` does."""
         created = conn.execute(text(
             "insert into users (id, account_enc) values (:id, :enc) on conflict do nothing returning id"),
             {"id": identity_id, "enc": self._seal(DEFAULT_ACCOUNT, _account_aad(identity_id))}).first()
@@ -87,3 +88,9 @@ class AccountStore:
 
     def _open(self, token: str, aad: str) -> dict:
         return json.loads(self._cipher.decrypt(token, aad=aad))
+
+
+def create_if_missing(uow: UoW, accounts: AccountStore, identity_id: str, trigger: str) -> None:
+    """``ensure``, auditing ``user_profile.account.created`` in the same unit of work if it created one."""
+    if accounts.ensure(uow.conn, identity_id):
+        uow.audit("user_profile.account.created", details={"trigger": trigger})
