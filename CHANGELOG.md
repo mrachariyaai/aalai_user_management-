@@ -5,6 +5,22 @@ All notable changes to the AALAI platform. The format follows
 [Semantic Versioning](https://semver.org/spec/v2.0.0.html). [FEATURES.md](FEATURES.md)
 lists what each component does and its current version.
 
+## [0.2.0-alpha.10] - 2026-12-31
+
+Plan 2, Task 10.
+
+### Added
+- **aalai-authentication 0.4.0:**
+  - TOTP as an optional second factor: enrol, confirm with an authenticator app (±30 s, a used code cannot be replayed); the secret is stored encrypted;
+  - once TOTP is confirmed, a one-time-code sign-in asks for a second step (`/v1/auth/mfa/verify`) with a TOTP or a recovery code, and only then issues tokens with `mfa`;
+  - recovery codes: 10 single-use codes, shown once and stored only as HMACs; regenerating them revokes the old set;
+  - 10 wrong second-factor codes for one account in an hour lock that step for 15 min and raise a high-severity security alert;
+  - once an account has a second factor, adding, replacing or removing a factor needs an MFA session; adding the first one needs a sign-in from the last 10 minutes.
+- **aalai-dev-console 0.7.0:** an "MFA" section for TOTP, recovery codes and the second sign-in step.
+
+### Changed
+- New dependency: `pyotp` 2.9.
+
 ## [0.2.0-alpha.9] - 2026-12-31
 
 Plan 2, Task 9.
@@ -168,6 +184,7 @@ This is the Plan 1 foundation: the service framework, the API gateway, and the e
   - internal APIs are blocked, and headers that clients could spoof are stripped.
 - Tooling: a local runner (`scripts/dev.sh`), cross-service end-to-end tests and CI.
 
+[0.2.0-alpha.10]: https://github.com/mrachariyaai/aalai_user_management-/compare/v0.2.0-alpha.9...v0.2.0-alpha.10
 [0.2.0-alpha.9]: https://github.com/mrachariyaai/aalai_user_management-/compare/v0.2.0-alpha.8...v0.2.0-alpha.9
 [0.2.0-alpha.8]: https://github.com/mrachariyaai/aalai_user_management-/compare/v0.2.0-alpha.7...v0.2.0-alpha.8
 [0.2.0-alpha.7]: https://github.com/mrachariyaai/aalai_user_management-/compare/v0.2.0-alpha.6...v0.2.0-alpha.7

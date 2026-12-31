@@ -1,6 +1,6 @@
 # AALAI Platform: Feature List
 
-Platform version: **0.2.0-alpha.9** (history in [CHANGELOG.md](CHANGELOG.md))
+Platform version: **0.2.0-alpha.10** (history in [CHANGELOG.md](CHANGELOG.md))
 
 ## Versioning
 
@@ -22,10 +22,10 @@ Platform version: **0.2.0-alpha.9** (history in [CHANGELOG.md](CHANGELOG.md))
 | `aalai-common` | Service framework (shared library) | 0.2.1 | Active | 0.1.0 |
 | `aalai-gateway` | API gateway (the only public entry point) | 0.2.0 | Active | 0.1.0 |
 | `aalai-identity` | PF-01 Identity | 0.5.0 | In progress (Plan 2) | 0.2.0-alpha.1 |
-| `aalai-authentication` | PF-02 Authentication | 0.3.0 | In progress (Plan 2) | 0.2.0-alpha.7 |
+| `aalai-authentication` | PF-02 Authentication | 0.4.0 | In progress (Plan 2) | 0.2.0-alpha.7 |
 | `aalai-events` | PF-11 Events | 0.1.0 | Core done | 0.1.0 |
 | `aalai-audit` | PF-12 Audit | 0.2.0 | Core done | 0.1.0 |
-| `aalai-dev-console` | Dev console (testing UI, dev only) | 0.6.0 | Active, grows each task | 0.2.0-alpha.4 |
+| `aalai-dev-console` | Dev console (testing UI, dev only) | 0.7.0 | Active, grows each task | 0.2.0-alpha.4 |
 
 Planned components:
 
@@ -123,6 +123,7 @@ The tag in brackets is the version that added the feature: `[component version �
 - `[0.4.0 · 0.2.0-alpha.7]` A "Sessions & tokens" section: the discovery document, the signing-key set and a refresh form.
 - `[0.5.0 · 0.2.0-alpha.8]` Sign in and register with a one-time code from the dev inbox, then use "My account" through the gateway. Tokens live only in the page's memory; refresh and sign out.
 - `[0.6.0 · 0.2.0-alpha.9]` A "Passkeys" section: register, sign in, list and remove passkeys. Open the console at http://localhost:3199 for passkeys (the passkey site is `localhost`).
+- `[0.7.0 · 0.2.0-alpha.10]` An "MFA" section: enrol and confirm TOTP, generate recovery codes, and the second sign-in step.
 
 ### PF-02 Authentication (`aalai-authentication`)
 
@@ -149,9 +150,14 @@ The tag in brackets is the version that added the feature: `[component version �
   - user verification and resident keys required; the site and origins come from settings; challenges work once;
   - one 401 for every refusal; a counter going backwards is refused; login options reveal no accounts;
   - list and remove your passkeys (`/v1/auth/authenticators`).
+- `[0.4.0 · 0.2.0-alpha.10]` Second factor and step-up:
+  - TOTP (±30 s, no replay, secret encrypted); after a one-time-code sign-in, an account with TOTP must pass a second step (TOTP or a recovery code) before tokens are issued;
+  - recovery codes: 10, single use, shown once, stored as HMACs;
+  - 10 wrong second-factor codes per account per hour lock the step for 15 min, with a high-severity alert;
+  - managing factors needs MFA once a second factor exists; adding the first one needs a sign-in from the last 10 minutes.
 - Planned in Plan 2:
   - passwordless sign-in: QR login;
-  - two-factor and recovery: TOTP, MFA step-up, recovery codes and account recovery;
+  - account recovery;
   - an OIDC provider, and client credentials for agents.
 
 ### PF-11 Events (`aalai-events`)
