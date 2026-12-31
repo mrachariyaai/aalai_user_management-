@@ -145,6 +145,33 @@ def test_user_profile_tab_edits_account_and_preferences():
     assert "<option>PATCH</option>" in raw[:raw.index("</form>")]
 
 
+def test_dependents_tab_adds_and_lists_minors():
+    static = REPO_ROOT / "tools" / "dev-console" / "aalai_dev_console" / "static"
+    page, script = (static / "index.html").read_text(), (static / "app.js").read_text()
+    section = page[page.index('<section data-title="Dependents" data-needs-sign-in>'):]
+    section = section[:section.index("</section>")]
+    assert set(re.findall(r'data-call="([A-Za-z]+)"', section)) == {"addDependent", "myDependents", "editDependent"}
+    assert "verified mobile" in section  # the guardian check of Phase 1
+    for route in ("POST /v1/users/me/dependents", "GET /v1/users/me/dependents",
+                  "PATCH /v1/users/me/dependents/{link_id}"):
+        assert route in section, route
+    for name in ("display_name", "preferred_language", "evidence_method", "evidence_adult", "evidence_guardian",
+                 "link_id"):
+        assert f'name="{name}"' in section, name
+    add = script[script.index("  addDependent: "):]
+    add = add[:add.index("\n  },")]
+    assert 'mine("POST", "/v1/users/me/dependents", body)' in add
+    assert "guardian_evidence: {" in add
+    for evidence in ("method: f.evidence_method", "adult: Boolean(f.evidence_adult)",
+                     "guardian: Boolean(f.evidence_guardian)"):
+        assert evidence in add, evidence
+    assert 'myDependents: () => mine("GET", "/v1/users/me/dependents")' in script
+    edit = script[script.index("  editDependent: "):]
+    edit = edit[:edit.index("\n  },")]
+    assert 'mine("PATCH", `/v1/users/me/dependents/${segment(f.link_id)}`, body)' in edit
+    assert "null" not in edit  # a dependent's name cannot be cleared
+
+
 def test_vault_sections_tab_records_as_data_vault():
     static = REPO_ROOT / "tools" / "dev-console" / "aalai_dev_console" / "static"
     page, script = (static / "index.html").read_text(), (static / "app.js").read_text()

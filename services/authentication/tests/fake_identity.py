@@ -12,6 +12,7 @@ from aalai_common.identifiers import normalize_identifier
 from aalai_common.ids import is_valid_id, new_id, new_ulid
 
 ID_PREFIXES = {"user": "usr", "business": "biz"}  # the kinds identity creates on request
+CONTACT_TYPES = ("email", "mobile")  # the order identity lists an identity's "verified" types in
 
 
 def _normalize(type: str, value: str) -> str:
@@ -103,7 +104,10 @@ class FakeIdentity:
     def get_identity(self, identity_id: str) -> dict | None:
         self._available()
         identity = self.identities.get(identity_id)
-        return dict(identity) if identity else None
+        if identity is None:
+            return None
+        held = {type for (type, _), c in self.credentials.items() if c["identity_id"] == identity_id}
+        return {**identity, "verified": [t for t in CONTACT_TYPES if t in held]}
 
     def get_client(self, client_id: str) -> dict | None:
         self._available()

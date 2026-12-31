@@ -1,5 +1,8 @@
 """Shared fixtures for the user-profile service tests."""
 import json
+import sys
+import time
+from pathlib import Path
 
 import pytest
 from fastapi.testclient import TestClient
@@ -12,7 +15,22 @@ from aalai_user_profile import MIGRATIONS_DIR
 from aalai_user_profile.main import build_app
 from aalai_user_profile.settings import UserProfileSettings
 
+# Test helpers beside this file (profile_fake_identity.py) are imported by name.
+if str(Path(__file__).parent) not in sys.path:
+    sys.path.insert(0, str(Path(__file__).parent))
+
+from profile_fake_identity import ProfileFakeIdentity  # noqa: E402
+
 SERVICES = ["user-profile", "identity", "authentication", "audit", "events", "authorization", "data-vault", "probe"]
+
+
+class Clock:
+    """The app's clock: real time until a test sets ``now``."""
+
+    now: float | None = None
+
+    def __call__(self) -> float:
+        return time.time() if self.now is None else self.now
 
 
 @pytest.fixture
@@ -27,7 +45,8 @@ def env(pg, tmp_path):
                                    keys_dir=keys, services_file=services)
     issuer = TestIssuer()
     kv = MemoryKV()
-    app = build_app(settings, kv=kv, verifier=issuer.verifier(kv))
+    identity, clock = ProfileFakeIdentity(), Clock()
+    app = build_app(settings, kv=kv, verifier=issuer.verifier(kv), identity=identity, clock=clock)
     client = TestClient(app, raise_server_exceptions=False)
 
     def service_auth(caller: str) -> dict:
@@ -41,5 +60,6 @@ def env(pg, tmp_path):
                            headers=service_auth(caller))
 
     yield {"app": app, "client": client, "db": app.state.db, "kv": kv, "keys": keys, "settings": settings,
-           "issuer": issuer, "service_auth": service_auth, "user_auth": user_auth, "deliver": deliver}
+           "issuer": issuer, "identity": identity, "clock": clock, "service_auth": service_auth,
+           "user_auth": user_auth, "deliver": deliver}
     app.state.db.dispose()  # the test cluster's connection slots are shared by the whole run

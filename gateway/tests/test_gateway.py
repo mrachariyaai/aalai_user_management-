@@ -69,6 +69,24 @@ def test_longest_prefix_wins(env):
     assert json.loads(env["up"].seen[-1].content) == {"x": 1}
 
 
+def test_dependents_routes_reach_user_profile(env):
+    """Dependents and family delegates live under /v1/users/me; identity has no dependents route (P14)."""
+    assert resolve("/v1/users/me/dependents") == "user-profile"
+    assert resolve("/v1/users/me/dependents/dep_1") == "user-profile"
+    assert resolve("/v1/users/me/delegations:accept") == "user-profile"
+    assert resolve("/v1/dependents") is None
+    assert resolve("/v1/dependents/dep_1") is None
+    resp = env["client"].post("/v1/users/me/dependents", json={"display_name": "x"},
+                              headers={"Idempotency-Key": "tap-1"})
+    assert resp.json() == {"service": "user-profile", "path": "/v1/users/me/dependents"}
+    assert env["up"].seen[-1].headers["idempotency-key"] == "tap-1"  # relayed, for the double-tap check
+    assert env["client"].patch("/v1/users/me/dependents/dep_1", json={}).json()["service"] == "user-profile"
+    seen = len(env["up"].seen)
+    gone = env["client"].get("/v1/dependents")
+    assert gone.status_code == 404 and gone.json()["error"]["code"] == "not_found"
+    assert len(env["up"].seen) == seen
+
+
 def test_every_method_reaches_the_owning_service(env):
     for method in ("GET", "POST", "PUT", "PATCH", "DELETE"):
         resp = env["client"].request(method, "/v1/auth/identifiers/idc_1")

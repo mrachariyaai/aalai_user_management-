@@ -18,7 +18,7 @@ from aalai_common.uow import unit_of_work
 
 from .clients import find_client
 from .devices import add_device, touch_device
-from .identifiers import normalize, remove_credential
+from .identifiers import normalize, remove_credential, verified_types
 from .repo import (add_external_link, create_identity, get_identity, linked_identity, pseudonym,
                    pseudonyms)
 
@@ -72,7 +72,9 @@ class PseudonymsBody(BaseModel):
 @router.post("/internal/v1/identities", status_code=201)
 def create(body: CreateIdentityBody, request: Request,
            ctx: RequestContext = access(AccessClass.INTERNAL,
-                                        services=("authentication", "business-profile"))):
+                                        services=("authentication", "business-profile", "user-profile"))):
+    """A new identity. user-profile creates a guardian's minor: a person with no identifier, so with no way to
+    sign in."""
     if body.identifier and ctx.extra["caller"] != "authentication":
         raise Forbidden("service_not_allowed",
                         "Only authentication may create an identity with an identifier")
@@ -186,11 +188,13 @@ def resolve_external_id(body: ExternalKeyBody, request: Request,
 
 @router.get("/internal/v1/identities/{identity_id}")
 def get(identity_id: str, request: Request, ctx: RequestContext = access(AccessClass.INTERNAL)):
+    """``verified`` lists the types of the identity's identifiers (email, then mobile), never their values."""
     with request.app.state.db.transaction() as conn:
         row = get_identity(conn, identity_id)
-    if row is None:
-        raise NotFound()
-    return {k: row[k] for k in ("id", "kind", "did", "status")}
+        if row is None:
+            raise NotFound()
+        contacts = request.app.state.identifiers.verified(conn, identity_id)
+    return {**{k: row[k] for k in ("id", "kind", "did", "status")}, "verified": verified_types(contacts)}
 
 
 @router.get("/internal/v1/clients/{client_id}")

@@ -19,12 +19,12 @@ from .clients import (owned_agent, owned_agents, owned_application, owned_applic
                       register_application)
 from .devices import active_devices, revoke_device
 from .did import DID_CONTEXT, identity_did, public_p256_jwk, verification_method
+from .identifiers import verified_types
 from .internal_api import Text
 from .repo import get_identity, get_identity_by_did, pseudonym, set_encryption_key
 from .vc import TokenRejected, issue_vc, iso_utc, verify_vc
 
 CONTACT_VC = "AalaiVerifiedContact"
-CONTACT_TYPES = ("email", "mobile")  # the order "verified" lists them in
 
 router = APIRouter()
 
@@ -176,8 +176,7 @@ def verify_credential(body: CredentialBody, request: Request,
 def my_card(request: Request, ctx: RequestContext = access(AccessClass.SELF)):
     row, contacts = _me_with_contacts(request, ctx.principal.sub)
     state, now = request.app.state, _now(request)
-    held = {c["type"] for c in contacts}
-    verified = [t for t in CONTACT_TYPES if t in held]
+    verified = verified_types(contacts)
     payload = issue_card(state.platform_did, row["did"], row["id"], verified, now)
     return {"aalai_id": row["id"], "did": row["did"], "kind": row["kind"], "verified": verified,
             "issued_at": iso_utc(now), "qr_payload": payload,

@@ -554,6 +554,38 @@
         </form>
       </section>
 
+      <section data-title="Dependents" data-needs-sign-in>
+        <p class="hint">A guardian adds a minor, who gets an AALAI ID of their own with no way to sign in. Phase 1
+          checks a guardian by a self-declaration and a verified mobile: the signed-in person needs a verified mobile
+          (add one on the My account tab), or the answer is 403 guardian_not_verified. Each call goes through the
+          gateway with the signed-in person's access token.</p>
+        <form method="post" autocomplete="off" data-call="addDependent">
+          <h2>Add a minor</h2>
+          <p class="hint">POST /v1/users/me/dependents. The declaration is checked and never stored: the link keeps
+            only how and when you were verified. A guardian may have up to 10 dependents.</p>
+          <label>Display name <input name="display_name" required></label>
+          <label>Preferred language (optional) <input name="preferred_language" placeholder="ta-IN"></label>
+          <label>Evidence method <input name="evidence_method" value="self_declaration" required></label>
+          <label class="inline"><input type="checkbox" name="evidence_adult">I am an adult</label>
+          <label class="inline"><input type="checkbox" name="evidence_guardian">I am this child's guardian</label>
+          <button>Add</button>
+        </form>
+        <form method="post" autocomplete="off" data-call="myDependents">
+          <h2>My dependents</h2>
+          <p class="hint">GET /v1/users/me/dependents</p>
+          <button>Get</button>
+        </form>
+        <form method="post" autocomplete="off" data-call="editDependent">
+          <h2>Edit a dependent's account</h2>
+          <p class="hint">PATCH /v1/users/me/dependents/{link_id}. Only what you fill in is sent. A dependent's name
+            cannot be cleared.</p>
+          <label>Link ID <input name="link_id" required placeholder="dep_..."></label>
+          <label>Display name <input name="display_name"></label>
+          <label>Preferred language <input name="preferred_language" placeholder="ta-IN"></label>
+          <button>Save</button>
+        </form>
+      </section>
+
       <section data-title="Vault sections">
         <p class="hint">What data-vault tells user-profile: which vault sections a person has filled. Set
           "Act as" to data-vault first.</p>

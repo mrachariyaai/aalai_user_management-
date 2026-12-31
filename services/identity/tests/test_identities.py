@@ -89,9 +89,61 @@ def test_internal_get_identity(env):
     c, auth = env["client"], env["service_auth"]("probe")
     got = c.get(f"/internal/v1/identities/{body['id']}", headers=auth)
     assert got.status_code == 200
-    assert got.json() == {"id": body["id"], "kind": "user", "did": body["did"], "status": "active"}
+    assert got.json() == {"id": body["id"], "kind": "user", "did": body["did"], "status": "active", "verified": []}
     assert c.get(f"/internal/v1/identities/{new_id('usr')}", headers=auth).status_code == 404
     assert c.get(f"/internal/v1/identities/{body['id']}").status_code == 401
+
+
+def test_user_profile_may_create_a_user_identity_without_an_identifier(env):
+    """A guardian's minor: a person with an AALAI ID and no identifier, so with no way to sign in."""
+    c, auth = env["client"], env["service_auth"]("user-profile")
+    resp = c.post("/internal/v1/identities", json={"kind": "user"}, headers=auth)
+    assert resp.status_code == 201, resp.text
+    minor = resp.json()
+    assert is_valid_id(minor["id"], "usr") and minor["kind"] == "user"
+    assert _outbox(env, "user.registered") == [{"identity_id": minor["id"]}]
+    assert _rows(env, "select 1 from identity_credentials") == []
+    [record] = _outbox(env, "audit.recorded")
+    assert (record["action"], record["actor_id"]) == ("identity.created", "user-profile")
+    refused = c.post("/internal/v1/identities", headers=auth,
+                     json={"kind": "user", "identifier": {"type": "mobile", "value": "+91 98765 43210"}})
+    assert refused.status_code == 403 and refused.json()["error"]["code"] == "service_not_allowed", refused.text
+    assert "98765" not in refused.text
+    assert [r.id for r in _rows(env, "select id from identities")] == [minor["id"]]
+    assert _rows(env, "select 1 from identity_credentials") == []
+
+
+def test_internal_get_lists_verified_contact_types_without_values(env):
+    c, svc = env["client"], env["service_auth"]("authentication")
+
+    def person(*identifiers):
+        first, *more = identifiers
+        made = c.post("/internal/v1/identities", json={"kind": "user", "identifier": first}, headers=svc)
+        assert made.status_code == 201, made.text
+        for identifier in more:
+            added = c.post(f"/internal/v1/identities/{made.json()['id']}/identifiers", json=identifier, headers=svc)
+            assert added.status_code == 201, added.text
+        return made.json()
+
+    mobile, email = {"type": "mobile", "value": "+91 98765 43210"}, {"type": "email", "value": "guardian@example.test"}
+    both = person(mobile, email)  # the mobile first: the answer still lists email, then mobile
+    email_only = person({"type": "email", "value": "parent@example.test"})
+    mobile_only = person({"type": "mobile", "value": "+91 91234 56789"})
+    bare = env["create"]("user")
+
+    def get(identity_id):
+        got = c.get(f"/internal/v1/identities/{identity_id}", headers=env["service_auth"]("user-profile"))
+        assert got.status_code == 200, got.text
+        return got
+
+    answer = get(both["id"])
+    assert answer.json() == {"id": both["id"], "kind": "user", "did": both["did"], "status": "active",
+                             "verified": ["email", "mobile"]}
+    for value in ("98765", "43210", "guardian", "example.test", "@"):
+        assert value not in answer.text
+    assert get(email_only["id"]).json()["verified"] == ["email"]
+    assert get(mobile_only["id"]).json()["verified"] == ["mobile"]
+    assert get(bare["id"]).json()["verified"] == []
 
 
 def test_platform_did_document_and_identity_did_document(env):

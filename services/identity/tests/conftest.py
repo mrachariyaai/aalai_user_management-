@@ -13,7 +13,8 @@ from aalai_identity import MIGRATIONS_DIR
 from aalai_identity.main import build_app
 from aalai_identity.settings import IdentitySettings
 
-SERVICES = ["identity", "audit", "events", "probe", "authorization", "authentication", "business-profile"]
+SERVICES = ["identity", "audit", "events", "probe", "authorization", "authentication", "business-profile",
+            "user-profile"]
 
 
 class Clock:

@@ -14,6 +14,14 @@ from aalai_common.identifiers import mask_identifier, normalize_identifier
 from aalai_common.ids import new_id
 from aalai_common.keys import FieldCipher, LocalKeyManager, blind_index
 
+CONTACT_TYPES = ("email", "mobile")  # the order "verified" lists them in
+
+
+def verified_types(contacts: list[RowMapping]) -> list[str]:
+    """The types among ``contacts`` (rows of ``IdentifierVault.verified``), in ``CONTACT_TYPES`` order."""
+    held = {c["type"] for c in contacts}
+    return [t for t in CONTACT_TYPES if t in held]
+
 
 def normalize(type: str, value: str) -> str:
     """The one stored spelling of ``value``; 422 ``invalid_identifier`` if it is not a valid one."""

@@ -5,4 +5,4 @@ from aalai_common.config import ServiceSettings
 
 
 class UserProfileSettings(ServiceSettings):
-    """Nothing beyond the common settings yet."""
+    max_dependents: int = 10  # active guardian links per person: each one mints an identity

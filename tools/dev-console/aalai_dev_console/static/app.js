@@ -120,6 +120,23 @@ const CALLS = {
     if (f.opt_outs) body.notification_opt_outs = f.opt_outs === "none" ? [] : f.opt_outs.split(",");
     return mine("PATCH", "/v1/users/me/preferences", body);
   },
+  addDependent: (f) => {
+    const body = {
+      display_name: f.display_name,
+      guardian_evidence: {
+        method: f.evidence_method.trim(), adult: Boolean(f.evidence_adult), guardian: Boolean(f.evidence_guardian),
+      },
+    };
+    if (f.preferred_language.trim()) body.preferred_language = f.preferred_language.trim();
+    return mine("POST", "/v1/users/me/dependents", body);
+  },
+  myDependents: () => mine("GET", "/v1/users/me/dependents"),
+  editDependent: (f) => {
+    const body = {};
+    if (f.display_name) body.display_name = f.display_name;
+    if (f.preferred_language.trim()) body.preferred_language = f.preferred_language.trim();
+    return mine("PATCH", `/v1/users/me/dependents/${segment(f.link_id)}`, body);
+  },
   recordSection: (f) => ({
     target: "user-profile", method: "PUT", path: "/internal/v1/vault-sections",
     body: { identity_id: f.identity_id.trim(), section: f.section, version: Number(f.version) },
