@@ -85,9 +85,9 @@ def create_service(settings: ServiceSettings, *, title: str, routers: Iterable[A
         loops.append(BackgroundLoop("outbox", relay.run_once, settings.outbox_interval_s))
         for factory in background:
             loops.append(factory(app))
-        subs = list(subscriptions)
-        if subs:
-            loops.append(_SubscriptionRegistrar(ServiceClient("events", signer, directory), name, subs))
+        if app.state.subscriptions:
+            loops.append(_SubscriptionRegistrar(ServiceClient("events", signer, directory), name,
+                                                app.state.subscriptions))
         for loop in loops:
             loop.start()
         try:
@@ -109,6 +109,7 @@ def create_service(settings: ServiceSettings, *, title: str, routers: Iterable[A
     app.state.verifier = verifier or _default_verifier(settings, directory, shared_kv)
     app.state.authz = authz or ServiceAuthz(ServiceClient("authorization", signer, directory), service_kv)
     app.state.publisher = publisher or EventsPublisher(ServiceClient("events", signer, directory))
+    app.state.subscriptions = list(subscriptions)
     app.state.clients = {}
 
     def client(target: str) -> ServiceClient:
