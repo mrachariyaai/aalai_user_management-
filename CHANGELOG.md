@@ -5,6 +5,23 @@ All notable changes to the AALAI platform. The format follows
 [Semantic Versioning](https://semver.org/spec/v2.0.0.html). [FEATURES.md](FEATURES.md)
 lists what each component does and its current version.
 
+## [0.2.0-alpha.3] - 2026-12-31
+
+Plan 2, Task 4.
+
+### Added
+- **aalai-identity 0.3.0:**
+  - devices: `devices:touch` for the authentication service (the token is returned only for a new device and stored as SHA-256), plus `GET /v1/identity/me/devices` and `DELETE /v1/identity/me/devices/{id}`;
+  - the events `device.registered` and `device.revoked`;
+  - audit actions `identity.device.registered` and `identity.device.revoked`.
+- **aalai-identity 0.3.0:** external identity links:
+  - `POST /internal/v1/external-links:link` and `:resolve`, idempotent, with 409 `already_linked` when the record is already linked to another identity;
+  - audit action `identity.external_link.created` records the system only.
+
+### Changed
+- **aalai-common 0.2.1:** the `httpx` and `httpcore` loggers are set to WARNING, so calls between services no longer log their URLs, which can contain identifiers.
+- Plan 2 document: external links take their IDs in the request body, not in the URL.
+
 ## [0.2.0-alpha.2] - 2026-12-31
 
 Plan 2, Task 3.
@@ -65,6 +82,7 @@ This is the Plan 1 foundation: the service framework, the API gateway, and the e
   - internal APIs are blocked, and headers that clients could spoof are stripped.
 - Tooling: a local runner (`scripts/dev.sh`), cross-service end-to-end tests and CI.
 
+[0.2.0-alpha.3]: https://github.com/mrachariyaai/aalai_user_management-/compare/v0.2.0-alpha.2...v0.2.0-alpha.3
 [0.2.0-alpha.2]: https://github.com/mrachariyaai/aalai_user_management-/compare/v0.2.0-alpha.1...v0.2.0-alpha.2
 [0.2.0-alpha.1]: https://github.com/mrachariyaai/aalai_user_management-/compare/v0.1.0...v0.2.0-alpha.1
 [0.1.0]: https://github.com/mrachariyaai/aalai_user_management-/releases/tag/v0.1.0

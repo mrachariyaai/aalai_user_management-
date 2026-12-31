@@ -434,9 +434,11 @@ tests build the app on `pg.create_database()` + `apply_migrations` with `MemoryK
     → 404.
   - Table `external_identity_links(system text, external_id text, identity_id fk,
     created_at, primary key(system, external_id))`.
-  - `PUT /internal/v1/external-links/{system}/{external_id}` (INTERNAL) `{"identity_id"}`
-    → 200; mapped to a different identity → 409 `already_linked`.
-    `GET /internal/v1/external-links/{system}/{external_id}` → `{"identity_id"}` or 404.
+  - `POST /internal/v1/external-links:link` (INTERNAL) `{"system", "external_id",
+    "identity_id"}` → 200; mapped to a different identity → 409 `already_linked`.
+    `POST /internal/v1/external-links:resolve` `{"system", "external_id"}` →
+    `{"identity_id"}` or 404. *(Changed during execution: the ids travel in the body, never
+    in the URL, so they stay out of access logs and may contain `/`.)*
 
 - [ ] **Step 1: Write failing tests**:
   - `test_touch_new_device_returns_token_once_and_emits_device_registered`;

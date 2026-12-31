@@ -1,6 +1,6 @@
 # AALAI Platform: Feature List
 
-Platform version: **0.2.0-alpha.2** (history in [CHANGELOG.md](CHANGELOG.md))
+Platform version: **0.2.0-alpha.3** (history in [CHANGELOG.md](CHANGELOG.md))
 
 ## Versioning
 
@@ -19,9 +19,9 @@ Platform version: **0.2.0-alpha.2** (history in [CHANGELOG.md](CHANGELOG.md))
 
 | Component | Feature | Version | Status | Since |
 | --- | --- | --- | --- | --- |
-| `aalai-common` | Service framework (shared library) | 0.2.0 | Active | 0.1.0 |
+| `aalai-common` | Service framework (shared library) | 0.2.1 | Active | 0.1.0 |
 | `aalai-gateway` | API gateway (the only public entry point) | 0.2.0 | Active | 0.1.0 |
-| `aalai-identity` | PF-01 Identity | 0.2.0 | In progress (Plan 2) | 0.2.0-alpha.1 |
+| `aalai-identity` | PF-01 Identity | 0.3.0 | In progress (Plan 2) | 0.2.0-alpha.1 |
 | `aalai-events` | PF-11 Events | 0.1.0 | Core done | 0.1.0 |
 | `aalai-audit` | PF-12 Audit | 0.2.0 | Core done | 0.1.0 |
 
@@ -63,6 +63,7 @@ The tag in brackets is the version that added the feature: `[component version �
   - AES-GCM field encryption;
   - blind indexes for lookups.
 - `[0.2.0 · 0.2.0-alpha.1]` Email and mobile rules: different spellings of one identifier are normalised to one form, and identifiers can be masked for display.
+- `[0.2.1 · 0.2.0-alpha.3]` Calls between services no longer write request URLs to the log: the `httpx` and `httpcore` loggers are set to WARNING.
 - `[0.2.0 · 0.2.0-alpha.1]` Platform routes require MFA. If the session store is down, requests fail closed with 503 rather than skipping the revocation check.
 
 ### API gateway (`aalai-gateway`)
@@ -83,8 +84,13 @@ The tag in brackets is the version that added the feature: `[component version �
   - one identifier belongs to one identity only (409 `identifier_taken`);
   - `/me` lists them masked; a person can remove any but the last;
   - the first one of each type is primary; when it is removed, the oldest remaining one takes over.
+- `[0.3.0 · 0.2.0-alpha.3]` Devices:
+  - each sign-in registers a device or refreshes a known one;
+  - a device token is issued only once, when the device is new, and stored only as a SHA-256 hash;
+  - people list their active devices and can revoke them;
+  - the events `device.registered` and `device.revoked`.
+- `[0.3.0 · 0.2.0-alpha.3]` External identity links: they map a record in another system (Odoo, legacy apps) to an AALAI ID, through `external-links:link` and `:resolve`. The outside ID travels only in request bodies, never in URLs or logs.
 - Planned in Plan 2:
-  - devices and external identity links;
   - verifiable credentials and the Digital Identity Card;
   - applications and agents.
 

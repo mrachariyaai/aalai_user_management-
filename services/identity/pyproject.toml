@@ -4,7 +4,7 @@ build-backend = "setuptools.build_meta"
 
 [project]
 name = "aalai-identity"
-version = "0.2.0"
+version = "0.3.0"
 description = "AALAI identity service: identities, DIDs, DID documents, pseudonyms (PF-01)"
 requires-python = ">=3.10"
 dependencies = ["aalai-common"]
