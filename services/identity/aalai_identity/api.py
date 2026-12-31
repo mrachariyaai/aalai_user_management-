@@ -12,6 +12,7 @@ from aalai_common.errors import AalaiError, NotFound
 from aalai_common.uow import unit_of_work
 
 from .did import DID_CONTEXT, identity_did, public_p256_jwk, verification_method
+from .identifiers import remove_credential
 from .repo import get_identity, get_identity_by_did, pseudonym, set_encryption_key
 
 router = APIRouter()
@@ -44,9 +45,18 @@ def identity_did_document(ulid: str, request: Request, ctx: RequestContext = acc
 def me(request: Request, ctx: RequestContext = access(AccessClass.SELF)):
     with request.app.state.db.transaction() as conn:
         row = get_identity(conn, ctx.principal.sub)
-    if row is None:
-        raise NotFound()
-    return {k: row[k] for k in ("id", "kind", "did", "status", "created_at")}
+        if row is None:
+            raise NotFound()
+        identifiers = request.app.state.identifiers.masked(conn, row["id"])
+    return {**{k: row[k] for k in ("id", "kind", "did", "status", "created_at")}, "identifiers": identifiers}
+
+
+@router.delete("/v1/identity/me/identifiers/{credential_id}", status_code=204)
+def remove_identifier(credential_id: str, request: Request, ctx: RequestContext = access(AccessClass.SELF)):
+    with unit_of_work(request.app.state.db, ctx) as uow:
+        type = remove_credential(uow.conn, ctx.principal.sub, credential_id)
+        uow.audit("identity.identifier.removed", details={"type": type},
+                  subject_pseudonym=pseudonym(uow.conn, ctx.principal.sub))
 
 
 @router.put("/v1/identity/me/encryption-key")

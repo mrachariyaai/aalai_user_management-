@@ -169,7 +169,8 @@ def test_me_requires_token_and_returns_own_identity(env):
     resp = c.get("/v1/identity/me", headers=env["user_auth"](mine["id"]))
     assert resp.status_code == 200
     body = resp.json()
-    assert set(body) == {"id", "kind", "did", "status", "created_at"}
+    assert set(body) == {"id", "kind", "did", "status", "created_at", "identifiers"}
+    assert body["identifiers"] == []
     assert (body["id"], body["kind"], body["did"], body["status"]) == (mine["id"], "user", mine["did"], "active")
     assert c.get("/v1/identity/me", headers=env["user_auth"](new_id("usr"))).status_code == 404
 
