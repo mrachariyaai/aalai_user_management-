@@ -158,6 +158,28 @@
         </form>
       </section>
 
+      <section data-title="Sessions &amp; tokens">
+        <form method="post" autocomplete="off" data-call="discovery">
+          <h2>OpenID discovery document</h2>
+          <p class="hint">GET /.well-known/openid-configuration (gateway)</p>
+          <button>Fetch</button>
+        </form>
+        <form method="post" autocomplete="off" data-call="jwks">
+          <h2>Token signing keys (JWKS)</h2>
+          <p class="hint">GET /.well-known/jwks.json (gateway). Every service checks access tokens against these
+            keys.</p>
+          <button>Fetch</button>
+        </form>
+        <form method="post" autocomplete="off" data-call="refreshToken">
+          <h2>Refresh a session</h2>
+          <p class="hint">POST /v1/auth/token (gateway), with the refresh token in the body. A refresh token works
+            once: the reply carries the next one. Using an old one again within 5 seconds answers 409; later, it
+            signs the whole session out. Signing in arrives with Plan 2 Task 8.</p>
+          <label>Refresh token <textarea name="refresh_token" rows="3" required></textarea></label>
+          <button>Refresh</button>
+        </form>
+      </section>
+
       <section data-title="Audit">
         <form method="post" autocomplete="off" data-call="verifyAudit">
           <h2>Verify the audit chain</h2>
@@ -169,7 +191,7 @@
       <section data-title="My account">
         <fieldset disabled>
           <h2>My account</h2>
-          <p>Not available: needs sign-in, which arrives with Plan 2 Tasks 7–8.</p>
+          <p>Not available: needs sign-in, which arrives with Plan 2 Task 8.</p>
           <p class="hint">It will call:</p>
           <ul>
             <li><code>GET /v1/identity/me</code> (profile and masked identifiers)</li>
@@ -182,6 +204,10 @@
             <li><code>GET /v1/applications</code> (your applications)</li>
             <li><code>POST /v1/agents</code> (register an agent)</li>
             <li><code>GET /v1/agents</code> and <code>GET /v1/agents/{agent_id}</code> (your agents)</li>
+            <li><code>GET /v1/auth/sessions</code> (where you are signed in)</li>
+            <li><code>DELETE /v1/auth/sessions/{session_id}</code> and
+              <code>POST /v1/auth/sessions:revoke-all</code> (sign other sessions out)</li>
+            <li><code>POST /v1/auth/logout</code></li>
           </ul>
           <button type="button">Sign in</button>
         </fieldset>

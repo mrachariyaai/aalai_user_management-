@@ -2,6 +2,7 @@
 from __future__ import annotations
 
 import json
+import re
 
 import httpx
 import pytest
@@ -83,6 +84,14 @@ def test_page_is_branded_and_uses_no_external_assets(dev):
         text = f.read_text()
         assert "http://" not in text and "https://" not in text, f.name
         assert "innerHTML" not in text and "localStorage" not in text and "sessionStorage" not in text
+
+
+def test_every_form_names_a_call_the_page_knows():
+    static = REPO_ROOT / "tools" / "dev-console" / "aalai_dev_console" / "static"
+    forms = set(re.findall(r'data-call="([A-Za-z]+)"', (static / "index.html").read_text()))
+    calls = set(re.findall(r"^  ([A-Za-z]+): \(", (static / "app.js").read_text(), re.MULTILINE))
+    assert {"discovery", "jwks", "refreshToken"} <= forms  # Sessions & tokens
+    assert forms <= calls
 
 
 def test_call_signs_a_service_token_as_the_chosen_caller(dev):

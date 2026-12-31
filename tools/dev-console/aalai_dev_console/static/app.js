@@ -75,6 +75,11 @@ const CALLS = {
     target: "gateway", method: "POST", path: "/v1/identity/card:verify",
     body: { payload: f.payload.trim() },
   }),
+  discovery: () => ({ target: "gateway", method: "GET", path: "/.well-known/openid-configuration" }),
+  jwks: () => ({ target: "gateway", method: "GET", path: "/.well-known/jwks.json" }),
+  refreshToken: (f) => ({
+    target: "gateway", method: "POST", path: "/v1/auth/token", body: { refresh_token: f.refresh_token.trim() },
+  }),
   verifyAudit: () => ({ target: "audit", method: "GET", path: "/internal/v1/audit/verify" }),
   raw: (f) => {
     let body = null;
