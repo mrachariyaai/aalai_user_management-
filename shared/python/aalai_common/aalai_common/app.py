@@ -2,9 +2,11 @@
 from __future__ import annotations
 
 import logging
+import os
 import threading
 from contextlib import asynccontextmanager
 from typing import Callable, Iterable
+from urllib.parse import urlparse
 
 import httpx
 from fastapi import APIRouter, FastAPI, Request
@@ -18,7 +20,7 @@ from .errors import install_error_handlers
 from .events import EventsPublisher
 from .http import ServiceClient
 from .kv import KV, RedisKV
-from .observability import RequestContextMiddleware, metrics_router
+from .observability import RequestContextMiddleware, configure_logging, metrics_router
 from .outbox import BackgroundLoop, OutboxRelay
 from .service_auth import ServiceKeyRegistry, ServiceSigner, ServiceVerifier
 from .subscriber import subscriber_router
@@ -139,3 +141,19 @@ def create_service(settings: ServiceSettings, *, title: str, routers: Iterable[A
         app.include_router(subscriber_router(event_handlers))
     install_access_openapi(app)
     return app
+
+
+def load_settings(service_name: str) -> ServiceSettings:
+    """Settings from ``AALAI_*`` env vars; the port defaults to the one in the service directory."""
+    base = ServiceSettings(service_name=service_name, port=0)
+    port = os.environ.get("AALAI_PORT") or urlparse(ServiceDirectory.load(base.services_file).url(service_name)).port
+    return base.model_copy(update={"port": int(port)})
+
+
+def serve(service_name: str, build_app: Callable[[ServiceSettings], FastAPI]) -> None:
+    """Entry point for ``python -m aalai_<service>.main``: JSON logs, then uvicorn on the service port."""
+    import uvicorn
+
+    settings = load_settings(service_name)
+    configure_logging(service_name)
+    uvicorn.run(build_app(settings), host=settings.host, port=settings.port, log_config=None)

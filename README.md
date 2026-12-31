@@ -13,7 +13,7 @@ universal access, notifications, events and audit.
 ```bash
 /usr/bin/python3.10 -m venv .venv
 .venv/bin/pip install -r requirements-dev.txt
-.venv/bin/pip install -e shared/python/aalai_common
+.venv/bin/pip install -e shared/python/aalai_common -e services/events
 .venv/bin/pytest            # unit + service tests
 .venv/bin/pytest -m e2e     # cross-service tests (launch real processes)
 ```

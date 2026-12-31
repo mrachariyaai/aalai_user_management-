@@ -300,3 +300,16 @@ def test_metrics_endpoint(env):
     env["client"].get("/v1/probe/public")
     body = env["client"].get("/metrics").text
     assert 'aalai_http_request_duration_seconds_count{' in body and 'service="probe"' in body
+
+
+def test_load_settings_takes_port_from_directory(tmp_path, monkeypatch):
+    from aalai_common.app import load_settings
+
+    services = tmp_path / "services.json"
+    services.write_text(json.dumps({"events": "http://127.0.0.1:9111"}))
+    monkeypatch.setenv("AALAI_SERVICES_FILE", str(services))
+    monkeypatch.delenv("AALAI_PORT", raising=False)
+    s = load_settings("events")
+    assert (s.service_name, s.port, s.host) == ("events", 9111, "127.0.0.1")
+    monkeypatch.setenv("AALAI_PORT", "9500")
+    assert load_settings("events").port == 9500
