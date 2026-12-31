@@ -18,6 +18,10 @@ secret and gets the tokens once.
   merely ``invalid_qr``.
 - Each change of state is one conditional ``UPDATE``: of racing answers, and of racing polls of
   an approved session, exactly one wins.
+- An approval is good only while the approver's session is: a poll consumes it only if that
+  session is not revoked (in the shared revocation store, 503 if it cannot be read, and in the
+  database) and has not ended. Otherwise the approval is void, and the QR session is marked
+  expired. The session it signs in ends no later than the approver's.
 - The requester's IP and user agent are kept in this table only, to show the person asked.
 """
 from __future__ import annotations
@@ -35,7 +39,7 @@ from sqlalchemy.engine import Connection
 
 from aalai_common.errors import AalaiError, Conflict, NotFound
 from aalai_common.ids import is_valid_id, new_id
-from aalai_common.tokens import Principal
+from aalai_common.tokens import Principal, SessionRevocations
 
 from .keys import TokenKeys
 from .sessions import token_hash
@@ -89,12 +93,14 @@ class QrSession:
 
 @dataclass(frozen=True)
 class Approval:
-    """An approved QR session, just consumed: who approved it, for which application and browser."""
+    """An approved QR session, just consumed: who approved it, for which application and browser, and
+    when the session they approved it from ends."""
 
     qr_session_id: str
     approved_by: str
     client_id: str | None
     requester_user_agent: str | None
+    approver_expires_at: datetime
 
 
 @dataclass(frozen=True)
@@ -124,8 +130,9 @@ def _current(conn: Connection, row, now: datetime) -> QrSession:
 
 
 class QrSessions:
-    def __init__(self, keys: TokenKeys, *, ttl_s: int):
+    def __init__(self, keys: TokenKeys, revocations: SessionRevocations, *, ttl_s: int):
         self.keys = keys
+        self.revocations = revocations
         self.ttl_s = ttl_s
 
     def create(self, conn: Connection, *, client_id: str | None, ip: str | None, user_agent: str | None,
@@ -201,30 +208,42 @@ class QrSessions:
         """
         digest, row = token_hash(poll_secret), None
         if is_valid_id(qr_session_id, "qrs") and len(poll_secret) <= MAX_SECRET_LENGTH:
-            row = conn.execute(text(f"select {SESSION_COLUMNS}, poll_secret_hash from qr_sessions where id = :id"),
-                               {"id": qr_session_id}).first()
+            row = conn.execute(text(f"select {SESSION_COLUMNS}, poll_secret_hash, approver_session_id"
+                                    " from qr_sessions where id = :id"), {"id": qr_session_id}).first()
         if not hmac.compare_digest(row.poll_secret_hash if row else NO_HASH, digest) or row is None:
             raise NotFound()
         found = _current(conn, row, now)
         if found.status != "approved":
             return Polled(found.status)
-        approval = self.consume(conn, qr_session_id, now=now)
-        if approval is None:  # a racing poll consumed it first (or, that moment, it expired)
-            status = conn.execute(text("select status from qr_sessions where id = :id"), {"id": qr_session_id}).scalar()
-            return Polled("expired" if status == "expired" else "consumed")
-        return Polled("approved", approval)
+        approval = self.consume(conn, qr_session_id, row.approver_session_id, now=now)
+        if approval is not None:
+            return Polled("approved", approval)
+        # A racing poll consumed it first; or the approver's session has ended, which voids the approval.
+        voided = conn.execute(text("update qr_sessions set status = 'expired' where id = :id and status = 'approved'"),
+                              {"id": qr_session_id}).rowcount == 1
+        status = "expired" if voided else conn.execute(
+            text("select status from qr_sessions where id = :id"), {"id": qr_session_id}).scalar()
+        return Polled("consumed" if status == "consumed" else "expired")
 
-    def consume(self, conn: Connection, qr_session_id: str, *, now: datetime) -> Approval | None:
-        """Approved → consumed, for one caller only: its approval, or ``None`` for everyone else."""
+    def consume(self, conn: Connection, qr_session_id: str, approver_session_id: str | None, *,
+                now: datetime) -> Approval | None:
+        """Approved → consumed, for one caller only, and only while the approver's session is live (not
+        revoked, in the shared store or the database, and not ended): its approval, or ``None``.
+
+        503 ``session_store_unavailable`` if the revocation store cannot be read.
+        """
+        if approver_session_id is None or self.revocations.is_revoked(approver_session_id):
+            return None
         won = conn.execute(text(
-            "update qr_sessions set status = 'consumed', consumed_at = :now"
-            " where id = :id and status = 'approved' and expires_at > :now"
-            " returning approved_by, client_id, requester_user_agent"),
+            "update qr_sessions q set status = 'consumed', consumed_at = :now from sessions s"
+            " where q.id = :id and q.status = 'approved' and q.expires_at > :now"
+            " and s.id = q.approver_session_id and s.revoked_at is null and s.expires_at > :now"
+            " returning q.approved_by, q.client_id, q.requester_user_agent, s.expires_at as approver_expires_at"),
             {"id": qr_session_id, "now": now}).first()
         if won is None:
             return None
         return Approval(qr_session_id=qr_session_id, approved_by=won.approved_by, client_id=won.client_id,
-                        requester_user_agent=won.requester_user_agent)
+                        requester_user_agent=won.requester_user_agent, approver_expires_at=won.approver_expires_at)
 
     def issued(self, conn: Connection, qr_session_id: str, session_id: str) -> None:
         """Record the session a consumed QR session signed in."""

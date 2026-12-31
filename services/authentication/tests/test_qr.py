@@ -496,6 +496,127 @@ def test_unknown_client_id_rejected(env):
     assert _create(env)["expires_in"] == 120  # AALAI's own sign-in asks identity nothing
 
 
+def _qr_signed_in(env, approver, **create) -> dict:
+    """The tokens of a QR sign-in that ``approver`` approved."""
+    qr = _create(env, **create)
+    assert _answer(env, approver, qr["qr_payload"]).status_code == 200
+    resp = _poll(env, qr)
+    assert resp.status_code == 200, resp.text
+    return resp.json()
+
+
+def _expiry(env, session_id: str):
+    return _rows(env, "select expires_at from sessions where id = :id", id=session_id)[0]["expires_at"]
+
+
+def test_application_bound_token_is_not_a_direct_user(env):
+    c = env["client"]
+    approver = env["sign_in"]()
+    shop = env["identity"].add_client(name="Asha's Bakery")
+    bound = _qr_signed_in(env, approver, client_id=shop["client_id"])
+    assert _claims(bound["access_token"])["client_id"] == shop["client_id"]
+    application = {"auth": _bearer(bound["access_token"])}  # the person's, but issued to the application
+    qr = _create(env)  # a sign-in to AALAI itself, which the application must not approve
+    for refused in (_inspect(env, application, qr["qr_payload"]), _answer(env, application, qr["qr_payload"]),
+                    _answer(env, application, qr["qr_payload"], "deny")):
+        assert (refused.status_code, _code(refused)) == (403, "user_required")
+    for method, path in (("POST", "/v1/auth/totp/enroll"), ("POST", "/v1/auth/passkeys/register/options"),
+                         ("POST", "/v1/auth/recovery-codes"), ("GET", "/v1/auth/authenticators")):
+        refused = c.request(method, path, headers=application["auth"])
+        assert (refused.status_code, _code(refused)) == (403, "user_required"), path
+    assert _poll(env, qr).json() == {"status": "pending"}
+    assert _rows(env, "select 1 from authenticators") == []
+    assert _answer(env, approver, qr["qr_payload"]).status_code == 200  # the person's own token may
+
+
+def test_qr_session_lifetime_capped_by_approver(env):
+    approver = env["sign_in"]()
+    ends = env["now"]() + timedelta(hours=1)  # the approver's session has an hour left
+    with env["db"].transaction() as conn:
+        conn.execute(text("update sessions set expires_at = :ends where id = :id"),
+                     {"ends": ends, "id": approver["session_id"]})
+    born = _qr_signed_in(env, approver)
+    assert _expiry(env, born["session_id"]) == ends
+    assert {r["expires_at"] <= ends for r in _rows(env, "select expires_at from refresh_tokens where session_id = :id",
+                                                    id=born["session_id"])} == {True}
+    # A QR-born session approving the next QR code passes on no more than it has.
+    chained = _qr_signed_in(env, {"auth": _bearer(born["access_token"])})
+    assert _expiry(env, chained["session_id"]) == ends
+    assert _claims(chained["access_token"])["amr"] == ["qr"]
+    # Without that cap a session lasts session_max_age_s.
+    fresh = env["sign_in"]()
+    assert _expiry(env, fresh["session_id"]) > ends + timedelta(days=89)
+
+
+def test_qr_session_cannot_add_first_factor(env):
+    c = env["client"]
+    approver = env["sign_in"]()  # just signed in, with no second factor
+    born = _qr_signed_in(env, approver)
+    auth = _bearer(born["access_token"])
+    for path, body in (("/v1/auth/totp/enroll", None), ("/v1/auth/recovery-codes", None),
+                       ("/v1/auth/passkeys/register/options", None),
+                       ("/v1/auth/passkeys/register/verify", {"credential": {}})):
+        refused = c.post(path, json=body, headers=auth)
+        assert (refused.status_code, _code(refused)) == (403, "reauthentication_required"), path
+    assert _rows(env, "select 1 from authenticators") == []
+    # No factor was proved on that browser; the approver's own fresh sign-in may add one.
+    assert c.post("/v1/auth/totp/enroll", headers=approver["auth"]).status_code == 201
+
+
+def test_approver_signed_out_before_poll_issues_nothing(env):
+    c, kv = env["client"], env["kv"]
+    touches = _touches(env)
+
+    def refused_poll(qr) -> None:
+        for _ in range(2):
+            resp = _poll(env, qr)
+            assert _refusal(resp) == (410, "qr_expired", "This QR code has expired; show a new one", {})
+        assert _rows(env, "select status, consumed_at, issued_session_id from qr_sessions where id = :id",
+                     id=qr["qr_session_id"]) == [{"status": "expired", "consumed_at": None, "issued_session_id": None}]
+
+    # Signed out everywhere after approving.
+    approver = env["sign_in"]()
+    qr = _create(env)
+    assert _answer(env, approver, qr["qr_payload"]).status_code == 200
+    resp = c.post("/v1/auth/sessions:revoke-all", json={"except_current": False}, headers=approver["auth"])
+    assert resp.json() == {"revoked": 1}
+    refused_poll(qr)
+    # Revoked in the shared store, before the database knows.
+    approver = env["sign_in"]()
+    qr = _create(env)
+    assert _answer(env, approver, qr["qr_payload"]).status_code == 200
+    env["app"].state.revocations.revoke(approver["session_id"])
+    refused_poll(qr)
+    # Revoked in the database only.
+    approver = env["sign_in"]()
+    qr = _create(env)
+    assert _answer(env, approver, qr["qr_payload"]).status_code == 200
+    with env["db"].transaction() as conn:
+        conn.execute(text("update sessions set revoked_at = :now where id = :id"),
+                     {"now": env["now"](), "id": approver["session_id"]})
+    refused_poll(qr)
+    # Its session ran out.
+    approver = env["sign_in"]()
+    qr = _create(env)
+    assert _answer(env, approver, qr["qr_payload"]).status_code == 200
+    with env["db"].transaction() as conn:
+        conn.execute(text("update sessions set expires_at = :now where id = :id"),
+                     {"now": env["now"](), "id": approver["session_id"]})
+    refused_poll(qr)
+    assert touches == [] and _qr_sessions_signed_in(env) == []
+    assert _audits(env, "auth.qr.tokens_issued") == [] and _audits(env, "auth.login.succeeded") == []
+
+    # The store cannot be read: 503, and nothing is used up.
+    approver = env["sign_in"]()
+    qr = _create(env)
+    assert _answer(env, approver, qr["qr_payload"]).status_code == 200
+    kv.reads_down = True
+    resp = _poll(env, qr)
+    assert (resp.status_code, _code(resp)) == (503, "session_store_unavailable")
+    kv.reads_down = False
+    assert _poll(env, qr).status_code == 200
+
+
 def test_only_a_direct_user_may_inspect_or_approve(env):
     c = env["client"]
     person = env["sign_in"]()

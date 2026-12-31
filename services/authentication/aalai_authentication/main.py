@@ -75,7 +75,7 @@ def build_app(settings: AuthSettings, *, kv: KV | None = None, clock: Callable[[
     app.state.issuer = TokenIssuer(keys, settings.auth_issuer, settings.access_token_ttl_s, clock)
     app.state.identity = identity or HttpIdentityClient(app.state.signer, app.state.directory)
     app.state.sweeper = SessionSweeper(app.state.db, revocations, settings, SERVICE_NAME)
-    app.state.qr = QrSessions(keys, ttl_s=settings.qr_ttl_s)  # in this service's database, beside sessions
+    app.state.qr = QrSessions(keys, revocations, ttl_s=settings.qr_ttl_s)  # in this service's database
     # One-time codes, passkey challenges and MFA tokens live in this service's own KV; only revocations
     # are shared.
     master = LocalKeyManager.load_or_create(settings.master_key_path)

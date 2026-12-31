@@ -5,6 +5,7 @@ Every sign-in method ends in ``signed_in``: the device is touched, the session s
 """
 from __future__ import annotations
 
+from datetime import datetime
 from typing import Callable
 
 from fastapi import Request
@@ -22,8 +23,10 @@ from .sessions import identity_kind, record_login, start_session, utc
 
 
 def direct_user(ctx: RequestContext = access(AccessClass.SELF)) -> RequestContext:
-    """Only the person: no agent or application, and nobody acting on their behalf."""
-    if ctx.principal.kind != "user" or ctx.principal.act is not None:
+    """Only the person: no agent or application, nobody acting on their behalf, and no token of theirs
+    issued to an application (which would let it act as them here)."""
+    p = ctx.principal
+    if p.kind != "user" or p.act is not None or p.client_id is not None:
         raise Forbidden("user_required", "Only a signed-in person may do this")
     return ctx
 
@@ -31,13 +34,14 @@ def direct_user(ctx: RequestContext = access(AccessClass.SELF)) -> RequestContex
 def signed_in(request: Request, ctx: RequestContext, *, identity_id: str, amr: list[str], method: str,
               device: DeviceInfo | None, delivery: str, action: str, warn_new_device: bool,
               extra: dict | None = None, status_code: int = 200, step_up: str | None = None,
-              client_id: str | None = None, on_session: Callable[[UoW, str], None] | None = None) -> JSONResponse:
+              client_id: str | None = None, on_session: Callable[[UoW, str], None] | None = None,
+              not_after: datetime | None = None) -> JSONResponse:
     """A session for someone who has proved who they are by ``method``, on the device they are using.
 
     ``step_up`` is the second factor that completed the sign-in, if one was asked for: audited as
     ``auth.mfa.succeeded`` on the session. ``client_id`` is the application signed in to (``None``
     for AALAI's own). ``on_session`` is the caller's own record of the session, made in the
-    transaction that starts it and given its id.
+    transaction that starts it and given its id. ``not_after`` caps when the session ends.
     """
     state = request.app.state
     touched = state.identity.touch_device(identity_id, (device or DeviceInfo()).with_user_agent(ctx.user_agent))
@@ -45,7 +49,7 @@ def signed_in(request: Request, ctx: RequestContext, *, identity_id: str, amr: l
     with unit_of_work(state.db, ctx) as uow:
         session_id, refresh_token = start_session(
             uow, identity_id=identity_id, device_id=touched["device_id"], amr=amr, client_id=client_id, ip=ctx.ip,
-            user_agent=ctx.user_agent, now=now, settings=state.settings)
+            user_agent=ctx.user_agent, now=now, settings=state.settings, not_after=not_after)
         # the audited actor
         ctx.principal = Principal(sub=identity_id, kind=kind, sid=session_id, client_id=client_id, amr=amr)
         record_login(uow, identity_id=identity_id, method=method, result="success", device_id=touched["device_id"],

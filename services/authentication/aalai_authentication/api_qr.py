@@ -5,7 +5,9 @@ Only a person signed in for themselves (``logins.direct_user``) may inspect or a
 they are shown which app and browser ask, and from which IP. The poll that wins an approved QR
 session completes the sign-in through ``logins.signed_in``: a session for the person who approved,
 with amr ``["qr"]``, on the browser that asked (a device with its user agent), for the
-application the QR session named, if any.
+application the QR session named, if any, and ending no later than the session it was approved
+from. An approver who has signed out (or whose session has ended) before the poll voids the
+approval: the poll gets 410 ``qr_expired``.
 """
 from __future__ import annotations
 
@@ -143,4 +145,4 @@ def poll_qr(body: PollBody, request: Request, ctx: RequestContext = access(Acces
     return signed_in(request, ctx, identity_id=approval.approved_by, amr=QR_AMR, method=METHOD,
                      device=DeviceInfo(user_agent=approval.requester_user_agent), delivery=body.refresh_delivery,
                      action="auth.login.succeeded", warn_new_device=True, client_id=approval.client_id,
-                     extra={"status": "approved"}, on_session=issued)
+                     extra={"status": "approved"}, on_session=issued, not_after=approval.approver_expires_at)

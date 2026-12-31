@@ -96,11 +96,16 @@ def _insert_refresh_token(uow: UoW, session_id: str, *, parent_id: str | None, n
 
 def start_session(uow: UoW, *, identity_id: str, device_id: str | None, amr: list[str], client_id: str | None,
                   ip: str | None, user_agent: str | None, now: datetime,
-                  settings: AuthSettings) -> tuple[str, str]:
-    """A new session and its first refresh token: ``(session id, refresh token)``."""
+                  settings: AuthSettings, not_after: datetime | None = None) -> tuple[str, str]:
+    """A new session and its first refresh token: ``(session id, refresh token)``.
+
+    It ends ``session_max_age_s`` from ``now``, or at ``not_after`` if that is sooner.
+    """
     identity_kind(identity_id)
     session_id = new_id("ses")
     expires_at = now + timedelta(seconds=settings.session_max_age_s)
+    if not_after is not None:
+        expires_at = min(expires_at, not_after)
     uow.conn.execute(text(
         "insert into sessions (id, identity_id, device_id, client_id, amr, ip, user_agent, created_at,"
         " last_seen_at, expires_at)"
