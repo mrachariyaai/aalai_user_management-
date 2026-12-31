@@ -147,7 +147,7 @@ def test_register_with_otp_and_read_identity(platform, gateway):
 def test_logout_denies_next_request_everywhere(gateway):
     person = _register(gateway)
     # One route of each service that checks a person's token.
-    paths = ["/v1/identity/me", "/v1/audit/events", "/v1/auth/sessions", "/v1/oauth/userinfo"]
+    paths = ["/v1/identity/me", "/v1/audit/events", "/v1/auth/sessions", "/v1/oauth/userinfo", "/v1/users/me"]
     for path in paths:
         _ok(gateway.get(path, headers=person["auth"]))
 

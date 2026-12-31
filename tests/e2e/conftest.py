@@ -28,10 +28,12 @@ COMMANDS = {
     "audit": [sys.executable, "-m", "aalai_audit.main"],
     "identity": [sys.executable, "-m", "aalai_identity.main"],
     "authentication": [sys.executable, "-m", "aalai_authentication.main"],
+    "user-profile": [sys.executable, "-m", "aalai_user_profile.main"],
     "probe": [sys.executable, str(PROBE)],
     "gateway": [sys.executable, "-m", "aalai_gateway.main"],
 }
 DATABASES = {name: f"aalaipf_{name}_test" for name in ("events", "audit", "identity", "authentication", "probe")}
+DATABASES["user-profile"] = "aalaipf_user_profile_test"  # ServiceSettings.db_name turns "-" into "_"
 
 
 def _port_busy(url: str) -> bool:
@@ -137,6 +139,8 @@ def platform(pg, tmp_path_factory):
         p.start("identity")
         p.start("authentication")
         p.wait_for_subscription("authentication")  # device.revoked: published only to who has subscribed
+        p.start("user-profile")
+        p.wait_for_subscription("user-profile")  # user.registered, likewise
         p.start("probe")
         p.start("gateway")
         yield p

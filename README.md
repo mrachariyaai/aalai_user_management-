@@ -15,12 +15,13 @@ universal access, notifications, events and audit.
 | gateway | 8100 | The one public address: routing, rate limits, CORS for the portal origins |
 | identity | 8101 | AALAI IDs and DIDs, verified identifiers, devices, credentials and cards, applications and agents |
 | authentication | 8102 | One-time codes, passkeys, TOTP and recovery, QR login, sessions, OpenID Connect provider |
+| user-profile | 8103 | Account data and preferences, vault-section metadata, dependents and family delegates |
 | events | 8111 | Event broker: services publish through their outbox, subscribers are sent to |
 | audit | 8112 | Hash-chained, append-only audit log; personal fields kept apart, erasable |
 
-The other Phase 1 services (profiles, tenancy, authorization, consent, data vault, universal
-access, notifications) are not built yet. Until notifications is, one-time codes are not sent:
-outside prod they are read from the dev inbox (`POST /v1/auth/dev/inbox`).
+The other Phase 1 services (business profiles, tenancy, authorization, consent, data vault,
+universal access, notifications) are not built yet. Until notifications is, one-time codes are not
+sent: outside prod they are read from the dev inbox (`POST /v1/auth/dev/inbox`).
 
 ## Development setup
 
@@ -28,7 +29,7 @@ outside prod they are read from the dev inbox (`POST /v1/auth/dev/inbox`).
 /usr/bin/python3.10 -m venv .venv
 .venv/bin/pip install -r requirements-dev.txt
 .venv/bin/pip install -e shared/python/aalai_common -e services/events -e services/audit -e services/identity \
-  -e services/authentication -e gateway -e tools/dev-console
+  -e services/authentication -e services/user-profile -e gateway -e tools/dev-console
 .venv/bin/pytest            # unit + service tests
 .venv/bin/pytest -m e2e     # cross-service tests (launch real processes)
 ```
@@ -46,13 +47,15 @@ real service processes on ports 9100–9112 and 9199 (`shared/security/services.
 The E2E tests need those ports free and can run while the dev stack (ports 81xx) is up. They go
 through the gateway and cover: registration with a one-time code and its audit records, sign-out and
 device revocation across services, QR login, one AALAI ID and DID in two applications, passkeys,
-and event delivery to the audit chain. `tests/test_service_boundaries.py` (part of the plain
-`pytest` run) fails if a service imports another service's package.
+event delivery to the audit chain, and user-profile: the account that registration creates and its
+edits, a guardian adding a minor, and a family delegate invited, accepted and removed.
+`tests/test_service_boundaries.py` (part of the plain `pytest` run) fails if a service imports
+another service's package.
 
 ## Running locally
 
 ```bash
-scripts/dev.sh start            # keys, migrations, then events, audit, identity, authentication, gateway
+scripts/dev.sh start            # keys, migrations, then events, audit, identity, authentication, user-profile, gateway
 scripts/dev.sh status           # up/down per service
 curl -s localhost:8100/readyz   # the gateway's view of every upstream
 scripts/dev.sh stop             # stops only the processes dev.sh started

@@ -48,7 +48,7 @@ def _violations(packages: list[Path]) -> list[str]:
 def test_services_import_no_other_service_package():
     packages = _packages(REPO_ROOT)
     assert {p.name for p in packages} >= {"aalai_events", "aalai_audit", "aalai_identity", "aalai_authentication",
-                                          "aalai_gateway"}
+                                          "aalai_user_profile", "aalai_gateway"}
     assert _violations(packages) == []
 
 

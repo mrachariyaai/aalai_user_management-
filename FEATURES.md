@@ -5,8 +5,8 @@ Platform version: **0.3.0-alpha.5** (history in [CHANGELOG.md](CHANGELOG.md))
 ## Versioning
 
 - **Platform version** (`VERSION`, Semantic Versioning):
-  - Each Phase 1 plan becomes `0.<plan>.0` when it merges to `main`.
-  - Each reviewed task pushed on a plan's branch is a pre-release `0.<plan>.0-alpha.<n>`.
+  - The platform MINOR counts merged plans, in merge order: the Nth plan merged to `main` is `0.N.0` (Plan 1 → `0.1.0`, Plan 2 → `0.2.0`, Plan 4a → `0.3.0`).
+  - Each reviewed task pushed on a plan's branch is a pre-release `0.N.0-alpha.<n>` of the version that plan will merge as.
   - `1.0.0` is Phase 1 complete.
   - Every release has an annotated git tag `v<version>`.
 - **Component versions**: every service and library has its own Semantic Version, kept in `pyproject.toml` and the package's `__version__`.
