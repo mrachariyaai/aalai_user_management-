@@ -5,6 +5,23 @@ All notable changes to the AALAI platform. The format follows
 [Semantic Versioning](https://semver.org/spec/v2.0.0.html). [FEATURES.md](FEATURES.md)
 lists what each component does and its current version.
 
+## [0.2.0-alpha.11] - 2026-12-31
+
+Plan 2, Task 11.
+
+### Added
+- **aalai-authentication 0.5.0:** QR login.
+  - A browser asks for a QR session (`POST /v1/auth/qr/session`, 120 s) and shows its signed payload; a signed-in phone inspects it (which app, which browser, from where), then approves or denies it.
+  - The browser polls with a secret only it holds and gets tokens exactly once, even when polls race. A wrong secret and an unknown session give the same 404.
+  - The payload is an ES256 JWS bound to a nonce; nonce and poll secret are kept only as SHA-256. Forged, foreign or tampered payloads are one 400 `invalid_qr`.
+  - The new session ends no later than the approving session, and nothing is issued if the approver has signed out in the meantime.
+  - Audit: session created, approved, denied and tokens issued, plus the sign-in itself; never the requester's IP or browser in audit details, events or logs.
+- **aalai-dev-console 0.8.0:** a "QR login" section that plays both sides: create and poll as the browser, inspect and approve or deny as the signed-in person.
+
+### Security
+- A token issued to an application is never treated as the person: approving QR codes and managing sign-in factors need the person's own AALAI session.
+- A session started by QR login cannot add a first sign-in factor; the person signs in with a code or a passkey first.
+
 ## [0.2.0-alpha.10] - 2026-12-31
 
 Plan 2, Task 10.
@@ -184,6 +201,7 @@ This is the Plan 1 foundation: the service framework, the API gateway, and the e
   - internal APIs are blocked, and headers that clients could spoof are stripped.
 - Tooling: a local runner (`scripts/dev.sh`), cross-service end-to-end tests and CI.
 
+[0.2.0-alpha.11]: https://github.com/mrachariyaai/aalai_user_management-/compare/v0.2.0-alpha.10...v0.2.0-alpha.11
 [0.2.0-alpha.10]: https://github.com/mrachariyaai/aalai_user_management-/compare/v0.2.0-alpha.9...v0.2.0-alpha.10
 [0.2.0-alpha.9]: https://github.com/mrachariyaai/aalai_user_management-/compare/v0.2.0-alpha.8...v0.2.0-alpha.9
 [0.2.0-alpha.8]: https://github.com/mrachariyaai/aalai_user_management-/compare/v0.2.0-alpha.7...v0.2.0-alpha.8

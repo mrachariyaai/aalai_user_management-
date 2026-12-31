@@ -1,6 +1,6 @@
 # AALAI Platform: Feature List
 
-Platform version: **0.2.0-alpha.10** (history in [CHANGELOG.md](CHANGELOG.md))
+Platform version: **0.2.0-alpha.11** (history in [CHANGELOG.md](CHANGELOG.md))
 
 ## Versioning
 
@@ -22,10 +22,10 @@ Platform version: **0.2.0-alpha.10** (history in [CHANGELOG.md](CHANGELOG.md))
 | `aalai-common` | Service framework (shared library) | 0.2.1 | Active | 0.1.0 |
 | `aalai-gateway` | API gateway (the only public entry point) | 0.2.0 | Active | 0.1.0 |
 | `aalai-identity` | PF-01 Identity | 0.5.0 | In progress (Plan 2) | 0.2.0-alpha.1 |
-| `aalai-authentication` | PF-02 Authentication | 0.4.0 | In progress (Plan 2) | 0.2.0-alpha.7 |
+| `aalai-authentication` | PF-02 Authentication | 0.5.0 | In progress (Plan 2) | 0.2.0-alpha.7 |
 | `aalai-events` | PF-11 Events | 0.1.0 | Core done | 0.1.0 |
 | `aalai-audit` | PF-12 Audit | 0.2.0 | Core done | 0.1.0 |
-| `aalai-dev-console` | Dev console (testing UI, dev only) | 0.7.0 | Active, grows each task | 0.2.0-alpha.4 |
+| `aalai-dev-console` | Dev console (testing UI, dev only) | 0.8.0 | Active, grows each task | 0.2.0-alpha.4 |
 
 Planned components:
 
@@ -124,6 +124,7 @@ The tag in brackets is the version that added the feature: `[component version �
 - `[0.5.0 · 0.2.0-alpha.8]` Sign in and register with a one-time code from the dev inbox, then use "My account" through the gateway. Tokens live only in the page's memory; refresh and sign out.
 - `[0.6.0 · 0.2.0-alpha.9]` A "Passkeys" section: register, sign in, list and remove passkeys. Open the console at http://localhost:3199 for passkeys (the passkey site is `localhost`).
 - `[0.7.0 · 0.2.0-alpha.10]` An "MFA" section: enrol and confirm TOTP, generate recovery codes, and the second sign-in step.
+- `[0.8.0 · 0.2.0-alpha.11]` A "QR login" section that plays both sides: create and poll as the browser; inspect, approve or deny as the signed-in person.
 
 ### PF-02 Authentication (`aalai-authentication`)
 
@@ -155,8 +156,13 @@ The tag in brackets is the version that added the feature: `[component version �
   - recovery codes: 10, single use, shown once, stored as HMACs;
   - 10 wrong second-factor codes per account per hour lock the step for 15 min, with a high-severity alert;
   - managing factors needs MFA once a second factor exists; adding the first one needs a sign-in from the last 10 minutes.
+- `[0.5.0 · 0.2.0-alpha.11]` QR login:
+  - a browser shows a signed, 120 s QR; a signed-in phone inspects it (app, browser, place) and approves or denies;
+  - the browser's poll gets tokens exactly once, even under racing polls; its secret and the nonce are kept only as SHA-256;
+  - the new session never outlives the approving one, and nothing is issued if the approver signed out meanwhile;
+  - tokens issued to an application are never "the person": they cannot approve QR codes or manage sign-in factors;
+  - a QR-started session cannot add a first sign-in factor.
 - Planned in Plan 2:
-  - passwordless sign-in: QR login;
   - account recovery;
   - an OIDC provider, and client credentials for agents.
 
