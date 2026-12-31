@@ -1,0 +1,238 @@
+"""The dev console: dev-only, loopback-only, and it calls services as they call each other."""
+from __future__ import annotations
+
+import json
+
+import httpx
+import pytest
+from fastapi.testclient import TestClient
+
+from aalai_common.config import REPO_ROOT
+from aalai_common.kv import MemoryKV
+from aalai_common.migrate import apply_migrations
+from aalai_common.service_auth import ServiceKeyRegistry, ServiceVerifier, generate_service_keys
+from aalai_common.testing import TestIssuer
+from aalai_dev_console import __version__
+from aalai_dev_console.main import build_app
+from aalai_dev_console.settings import DevConsoleSettings
+from aalai_identity import MIGRATIONS_DIR
+from aalai_identity.main import build_app as build_identity
+from aalai_identity.settings import IdentitySettings
+
+SERVICES = ["gateway", "identity", "authentication", "authorization", "audit", "events"]
+BASE_URL = "http://127.0.0.1:3199"
+
+
+@pytest.fixture
+def dev(tmp_path):
+    keys = tmp_path / "keys"
+    generate_service_keys(SERVICES, keys)
+    services = tmp_path / "services.json"
+    services.write_text(json.dumps({n: f"http://{n}.test" for n in SERVICES}))
+    return DevConsoleSettings(env="test", keys_dir=keys, services_file=services,
+                              gateway_url="http://gateway.test")
+
+
+class Upstream(httpx.MockTransport):
+    """Records what the console sends; answers with ``reply``."""
+
+    def __init__(self, reply=None):
+        self.sent: list[httpx.Request] = []
+        self.reply = reply or (lambda request: httpx.Response(200, json={"ok": True}))
+
+        def handle(request):
+            self.sent.append(request)
+            return self.reply(request)
+
+        super().__init__(handle)
+
+
+def console(settings, transport=None) -> TestClient:
+    return TestClient(build_app(settings, transport=transport or Upstream()), base_url=BASE_URL,
+                      raise_server_exceptions=False)
+
+
+def call(client, **over):
+    body = {"target": "identity", "method": "GET", "path": "/internal/v1/identities/x",
+            "body": None, "as": "authentication", **over}
+    return client.post("/api/call", json=body)
+
+
+def test_refuses_to_build_in_prod(dev):
+    with pytest.raises(RuntimeError, match="the dev console runs only in dev or test"):
+        build_app(dev.model_copy(update={"env": "prod"}))
+
+
+@pytest.mark.parametrize("host", ["0.0.0.0", "192.168.1.10", "::", ""])
+def test_refuses_non_loopback_host(dev, host):
+    with pytest.raises(RuntimeError, match="loopback"):
+        build_app(dev.model_copy(update={"host": host}))
+
+
+def test_page_is_branded_and_uses_no_external_assets(dev):
+    client = console(dev)
+    page = client.get("/")
+    assert page.status_code == 200 and "AALAI Dev Console" in page.text
+    for asset in ("/static/app.js", "/static/style.css"):
+        assert client.get(asset).status_code == 200
+    assert client.get("/healthz").json() == {"status": "ok"}
+    static = REPO_ROOT / "tools" / "dev-console" / "aalai_dev_console" / "static"
+    files = [f for f in static.iterdir() if f.is_file()]
+    assert len(files) == 3
+    for f in files:
+        text = f.read_text()
+        assert "http://" not in text and "https://" not in text, f.name
+        assert "innerHTML" not in text and "localStorage" not in text and "sessionStorage" not in text
+
+
+def test_call_signs_a_service_token_as_the_chosen_caller(dev):
+    upstream = Upstream()
+    resp = call(console(dev, upstream), method="POST", path="/internal/v1/identifiers:lookup",
+                body={"type": "email", "value": "a@b.co"}, **{"as": "audit"})
+    assert resp.status_code == 200, resp.text
+    [sent] = upstream.sent
+    assert (sent.method, str(sent.url)) == ("POST", "http://identity.test/internal/v1/identifiers:lookup")
+    assert json.loads(sent.content) == {"type": "email", "value": "a@b.co"}
+    assert sent.headers["content-type"] == "application/json"
+    scheme, token = sent.headers["authorization"].split(" ")
+    registry = ServiceKeyRegistry.load(dev.keys_dir / "service-registry.json")
+    assert scheme == "Bearer" and ServiceVerifier("identity", registry).verify(token) == "audit"
+
+
+def test_call_without_as_sends_no_authorization(dev):
+    upstream = Upstream()
+    assert call(console(dev, upstream), **{"as": None}).status_code == 200
+    assert "authorization" not in upstream.sent[0].headers
+    assert upstream.sent[0].content == b""
+
+
+def test_query_string_is_forwarded(dev):
+    upstream = Upstream()
+    assert call(console(dev, upstream), path="/v1/audit/events?limit=2").status_code == 200
+    assert upstream.sent[0].url.query == b"limit=2"
+
+
+@pytest.mark.parametrize("over, code", [
+    ({"target": "nope"}, "unknown_target"),
+    ({"target": "http://evil.example"}, "unknown_target"),
+    ({"as": "nope"}, "unknown_caller"),
+    ({"as": "../identity"}, "unknown_caller"),
+    *[({"path": p}, "invalid_path") for p in (
+        "http://evil.example/x", "/v1/../internal/v1/x", "/v1/./x", "//evil/x", "/admin", "v1/x",
+        "/v1/x\\y", "/v1/\x00", "/v1//x", "/v1/%2e%2e/x", "/v1/a/..#f", "/v1/x\r\ny", "/v1/\ud800",
+        "/v1/" + "a" * 70000)],
+])
+def test_call_rejects_unknown_target_caller_and_bad_paths(dev, over, code):
+    upstream = Upstream()
+    body = {"target": "identity", "method": "GET", "path": "/v1/x", "body": None,
+            "as": "authentication", **over}
+    # json.dumps escapes a lone surrogate, which the client's own encoder cannot send
+    resp = console(dev, upstream).post("/api/call", content=json.dumps(body),
+                                       headers={"content-type": "application/json"})
+    assert resp.status_code == 422, resp.text
+    assert resp.json()["error"]["code"] == code
+    assert upstream.sent == []
+
+
+def test_service_token_via_gateway_rejected(dev):
+    upstream = Upstream()
+    client = console(dev, upstream)
+    resp = call(client, target="gateway", path="/.well-known/did.json")
+    assert resp.status_code == 422 and resp.json()["error"]["code"] == "no_service_token_via_gateway"
+    assert upstream.sent == []
+    assert call(client, target="gateway", path="/.well-known/did.json", **{"as": None}).status_code == 200
+    assert str(upstream.sent[0].url) == "http://gateway.test/.well-known/did.json"
+
+
+def test_caller_without_a_dev_key_is_explained(dev):
+    (dev.keys_dir / "services" / "events.key.pem").unlink()
+    upstream = Upstream()
+    resp = call(console(dev, upstream), **{"as": "events"})
+    assert resp.status_code == 422 and resp.json()["error"]["code"] == "missing_dev_key"
+    assert upstream.sent == []
+
+
+def test_call_relays_upstream_status_and_body(dev):
+    upstream = Upstream(lambda r: httpx.Response(409, json={"error": {"code": "identifier_taken"}}))
+    resp = call(console(dev, upstream))
+    assert resp.status_code == 200
+    data = resp.json()
+    assert data["status"] == 409 and data["body"] == {"error": {"code": "identifier_taken"}}
+    assert isinstance(data["elapsed_ms"], int)
+
+
+def test_call_relays_a_non_json_reply_as_text(dev):
+    upstream = Upstream(lambda r: httpx.Response(500, text="<b>boom</b>"))
+    assert call(console(dev, upstream)).json()["body"] == "<b>boom</b>"
+
+
+@pytest.mark.parametrize("error", [httpx.ConnectError, httpx.ReadTimeout])
+def test_unreachable_upstream_is_502(dev, error):
+    def reply(request):
+        raise error("nope", request=request)
+
+    resp = call(console(dev, Upstream(reply)))
+    assert resp.status_code == 502 and resp.json()["error"]["code"] == "upstream_unreachable"
+
+
+def test_refuses_a_foreign_host_header_and_a_non_json_post(dev):
+    upstream = Upstream()
+    client = console(dev, upstream)
+    assert client.get("/", headers={"host": "evil.example"}).status_code == 403
+    assert client.get("/healthz", headers={"host": "[::1]:3199"}).status_code == 200
+    body = json.dumps({"target": "identity", "method": "GET", "path": "/v1/x", "as": "authentication"})
+    for headers in ({}, {"content-type": "text/plain"}):
+        resp = client.post("/api/call", content=body, headers=headers)
+        assert resp.status_code == 415
+    assert upstream.sent == []
+
+
+def test_services_health_lists_directory_and_gateway(dev):
+    def reply(request):
+        if request.url.host == "audit.test":
+            raise httpx.ConnectError("down", request=request)
+        return httpx.Response(503 if request.url.host == "events.test" else 200)
+
+    upstream = Upstream(reply)
+    listed = console(dev, upstream).get("/api/services").json()
+    assert [s["name"] for s in listed] == SERVICES
+    assert {s["name"]: s["healthy"] for s in listed} == {
+        "gateway": True, "identity": True, "authentication": True, "authorization": True,
+        "audit": False, "events": False}
+    assert listed[0]["url"] == "http://gateway.test"
+    assert all(r.url.path == "/healthz" for r in upstream.sent)
+
+
+def test_services_health_adds_a_gateway_missing_from_the_directory(dev):
+    dev.services_file.write_text(json.dumps({"identity": "http://identity.test"}))
+    assert [s["name"] for s in console(dev).get("/api/services").json()] == ["identity", "gateway"]
+
+
+def test_version_reads_the_VERSION_file(dev):
+    assert console(dev).get("/api/version").json() == {
+        "platform": (REPO_ROOT / "VERSION").read_text().strip(), "console": __version__}
+
+
+def test_create_and_lookup_identity_through_the_console(pg, dev):
+    url = pg.create_database()
+    apply_migrations(url, [MIGRATIONS_DIR])
+    settings = IdentitySettings(service_name="identity", port=0, env="test", database_url=url,
+                                keys_dir=dev.keys_dir, services_file=dev.services_file,
+                                id_domain="id.aalai.test", public_base_url="https://id.aalai.test")
+    kv = MemoryKV()
+    identity = TestClient(build_identity(settings, kv=kv, verifier=TestIssuer().verifier(kv)),
+                          raise_server_exceptions=False)
+
+    def forward(request):
+        r = identity.request(request.method, request.url.raw_path.decode(), content=request.content,
+                             headers=request.headers)
+        return httpx.Response(r.status_code, content=r.content, headers=r.headers)
+
+    client = console(dev, httpx.MockTransport(forward))
+    created = call(client, method="POST", path="/internal/v1/identities", body={
+        "kind": "user", "identifier": {"type": "mobile", "value": "+91 98765 43210"}}).json()
+    assert created["status"] == 201, created
+    found = call(client, method="POST", path="/internal/v1/identifiers:lookup",
+                 body={"type": "mobile", "value": "09876543210"}).json()
+    assert found["status"] == 200, found
+    assert found["body"]["identity_id"] == created["body"]["id"]

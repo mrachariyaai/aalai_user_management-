@@ -1,0 +1,171 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>AALAI Dev Console</title>
+  <link rel="stylesheet" href="/static/style.css">
+</head>
+<body>
+  <header>
+    <h1>AALAI Dev Console</h1>
+    <span id="version">platform …</span>
+  </header>
+  <p class="banner">For development only. This console acts as platform services, using the dev service keys.
+    Use test data.</p>
+
+  <div class="bar">
+    <label>Act as <select id="act-as"></select></label>
+    <label>Target service <select id="target"></select></label>
+  </div>
+
+  <nav id="tabs"></nav>
+
+  <main>
+    <div id="forms">
+      <section data-title="Services">
+        <button type="button" id="check-health">Check health and versions</button>
+        <p id="versions"></p>
+        <table id="health"></table>
+      </section>
+
+      <section data-title="Identities">
+        <form method="post" autocomplete="off" data-call="createIdentity">
+          <h2>Create an identity</h2>
+          <p class="hint">POST /internal/v1/identities (identity). An identifier is allowed only as
+            authentication.</p>
+          <label>Kind <select name="kind"><option>user</option><option>business</option></select></label>
+          <label>Identifier type <select name="type">
+            <option value="">(none)</option><option>email</option><option>mobile</option></select></label>
+          <label>Identifier value <input name="value"></label>
+          <button>Create</button>
+        </form>
+        <form method="post" autocomplete="off" data-call="getIdentity">
+          <h2>Get an identity</h2>
+          <p class="hint">GET /internal/v1/identities/{id} (identity)</p>
+          <label>AALAI ID <input name="id" required></label>
+          <button>Get</button>
+        </form>
+      </section>
+
+      <section data-title="Identifiers">
+        <form method="post" autocomplete="off" data-call="lookup" id="lookup-form">
+          <h2>Look up an identifier</h2>
+          <p class="hint">POST /internal/v1/identifiers:lookup (identity)</p>
+          <label>Type <select name="type"><option>mobile</option><option>email</option></select></label>
+          <label>Value <input name="value" required></label>
+          <button>Look up</button>
+          <p class="hint">Spelling examples (click to fill):</p>
+          <div id="examples"></div>
+        </form>
+        <form method="post" autocomplete="off" data-call="addIdentifier">
+          <h2>Add an identifier to an identity</h2>
+          <p class="hint">POST /internal/v1/identities/{id}/identifiers (identity)</p>
+          <label>AALAI ID <input name="id" required></label>
+          <label>Type <select name="type"><option>mobile</option><option>email</option></select></label>
+          <label>Value <input name="value" required></label>
+          <button>Add</button>
+        </form>
+      </section>
+
+      <section data-title="Devices">
+        <form method="post" autocomplete="off" data-call="touchDevice">
+          <h2>Touch a device</h2>
+          <p class="hint">POST /internal/v1/identities/{id}/devices:touch (identity). The returned token is
+            kept in page memory; leave the token blank to reuse it.</p>
+          <label>AALAI ID <input name="id" required></label>
+          <label>Name <input name="name"></label>
+          <label>Platform <input name="platform"></label>
+          <label>Device token (optional) <input name="device_token"></label>
+          <button>Touch</button>
+        </form>
+      </section>
+
+      <section data-title="External links">
+        <form method="post" autocomplete="off" data-call="linkExternal">
+          <h2>Link an external id</h2>
+          <p class="hint">POST /internal/v1/external-links:link (identity)</p>
+          <label>System <input name="system" required></label>
+          <label>External id <input name="external_id" required></label>
+          <label>AALAI ID <input name="identity_id" required></label>
+          <button>Link</button>
+        </form>
+        <form method="post" autocomplete="off" data-call="resolveExternal">
+          <h2>Resolve an external id</h2>
+          <p class="hint">POST /internal/v1/external-links:resolve (identity)</p>
+          <label>System <input name="system" required></label>
+          <label>External id <input name="external_id" required></label>
+          <button>Resolve</button>
+        </form>
+      </section>
+
+      <section data-title="DIDs &amp; pseudonyms">
+        <form method="post" autocomplete="off" data-call="platformDid">
+          <h2>Platform DID document</h2>
+          <p class="hint">GET /.well-known/did.json (gateway)</p>
+          <button>Fetch</button>
+        </form>
+        <form method="post" autocomplete="off" data-call="identityDid">
+          <h2>An identity's DID document</h2>
+          <p class="hint">GET /id/{ulid}/did.json (gateway)</p>
+          <label>AALAI ID <input name="id" required></label>
+          <button>Fetch</button>
+        </form>
+        <form method="post" autocomplete="off" data-call="pseudonyms">
+          <h2>Compute pseudonyms</h2>
+          <p class="hint">POST /internal/v1/pseudonyms:compute (identity)</p>
+          <label>AALAI IDs (one per line) <textarea name="ids" rows="4" required></textarea></label>
+          <button>Compute</button>
+        </form>
+      </section>
+
+      <section data-title="Audit">
+        <form method="post" autocomplete="off" data-call="verifyAudit">
+          <h2>Verify the audit chain</h2>
+          <p class="hint">GET /internal/v1/audit/verify (audit)</p>
+          <button>Verify</button>
+        </form>
+      </section>
+
+      <section data-title="My account">
+        <fieldset disabled>
+          <h2>My account</h2>
+          <p>Not available: needs sign-in, which arrives with Plan 2 Tasks 7–8.</p>
+          <p class="hint">It will call:</p>
+          <ul>
+            <li><code>GET /v1/identity/me</code> (profile and masked identifiers)</li>
+            <li><code>DELETE /v1/identity/me/identifiers/{credential_id}</code></li>
+            <li><code>GET /v1/identity/me/devices</code></li>
+            <li><code>DELETE /v1/identity/me/devices/{device_id}</code></li>
+          </ul>
+          <button type="button">Sign in</button>
+        </fieldset>
+      </section>
+
+      <section data-title="Raw request">
+        <form method="post" autocomplete="off" data-call="raw">
+          <h2>Raw request</h2>
+          <p class="hint">Uses the target service and "Act as" chosen above (identity when the target is
+            each section's own).</p>
+          <label>Method <select name="method">
+            <option>GET</option><option>POST</option><option>PUT</option><option>DELETE</option></select></label>
+          <label>Path <input name="path" value="/internal/v1/" required></label>
+          <label>JSON body (optional) <textarea name="body" rows="6"></textarea></label>
+          <button>Send</button>
+        </form>
+      </section>
+    </div>
+
+    <aside>
+      <h2>Response</h2>
+      <p id="status">No call yet.</p>
+      <pre id="response"></pre>
+      <h2>History</h2>
+      <p class="hint">Last 50 calls, kept only until the page is closed or reloaded.</p>
+      <ol id="history"></ol>
+    </aside>
+  </main>
+
+  <script src="/static/app.js"></script>
+</body>
+</html>

@@ -1,0 +1,134 @@
+"""The dev console app. Run with ``python -m aalai_dev_console.main``.
+
+It holds the dev service keys and calls services as any of them, so it runs only in dev or test,
+listens only on loopback, and answers only requests addressed to a loopback name.
+"""
+from __future__ import annotations
+
+from concurrent.futures import ThreadPoolExecutor
+from contextlib import asynccontextmanager
+from pathlib import Path
+from typing import Literal
+from urllib.parse import urlsplit
+
+import httpx
+from fastapi import FastAPI, Request
+from fastapi.responses import FileResponse
+from fastapi.staticfiles import StaticFiles
+from pydantic import BaseModel, Field
+
+from aalai_common.config import REPO_ROOT, ServiceDirectory
+from aalai_common.errors import AalaiError, Forbidden, ValidationFailed, error_response, install_error_handlers
+
+from . import __version__
+from .proxy import GATEWAY, check_path, send, service_token
+from .settings import DevConsoleSettings
+
+STATIC_DIR = Path(__file__).parent / "static"
+LOOPBACK_HOSTS = ("127.0.0.1", "localhost", "::1")
+UPSTREAM_TIMEOUT_S = 10.0
+HEALTH_TIMEOUT_S = 1.0
+
+
+class CallBody(BaseModel):
+    target: str
+    method: Literal["GET", "POST", "PUT", "DELETE"]
+    path: str
+    body: dict | None = None
+    caller: str | None = Field(None, alias="as")
+
+
+def _host_name(request: Request) -> str | None:
+    try:
+        return urlsplit("//" + request.headers.get("host", "")).hostname
+    except ValueError:
+        return None
+
+
+def build_app(settings: DevConsoleSettings, *, transport: httpx.BaseTransport | None = None) -> FastAPI:
+    if settings.env == "prod":
+        raise RuntimeError("the dev console runs only in dev or test")
+    if settings.host not in LOOPBACK_HOSTS:
+        raise RuntimeError("the dev console listens only on loopback: " + ", ".join(LOOPBACK_HOSTS))
+    directory = ServiceDirectory.load(settings.services_file)
+    urls = {name: directory.url(name) for name in directory.names()}
+    urls[GATEWAY] = settings.gateway_url.rstrip("/")
+    # trust_env=False: an HTTP proxy from the environment must never see these calls or tokens.
+    client = httpx.Client(transport=transport, timeout=UPSTREAM_TIMEOUT_S, trust_env=False)
+
+    @asynccontextmanager
+    async def lifespan(app: FastAPI):
+        yield
+        client.close()
+
+    app = FastAPI(title="AALAI Dev Console", version=__version__, lifespan=lifespan,
+                  docs_url=None, redoc_url=None, openapi_url=None)
+    install_error_handlers(app)
+
+    @app.middleware("http")
+    async def guard(request: Request, call_next):
+        # Another web page open in the same browser must not be able to drive the console: the
+        # Host check stops DNS rebinding, and requiring JSON forces a cross-origin preflight.
+        if _host_name(request) not in LOOPBACK_HOSTS:
+            return error_response(request, Forbidden("host_not_allowed", "Use a loopback address"))
+        media_type = request.headers.get("content-type", "").split(";")[0].strip().lower()
+        if request.method == "POST" and media_type != "application/json":
+            return error_response(request, AalaiError("json_required", "Send application/json", status=415))
+        return await call_next(request)
+
+    @app.get("/")
+    def page():
+        return FileResponse(STATIC_DIR / "index.html")
+
+    @app.get("/healthz")
+    def healthz():
+        return {"status": "ok"}
+
+    @app.get("/api/version")
+    def version():
+        return {"platform": (REPO_ROOT / "VERSION").read_text().strip(), "console": __version__}
+
+    @app.get("/api/services")
+    def services():
+        def probe(item: tuple[str, str]) -> dict:
+            name, url = item
+            try:
+                healthy = client.get(url + "/healthz", timeout=HEALTH_TIMEOUT_S).status_code == 200
+            except (httpx.HTTPError, httpx.InvalidURL):
+                healthy = False
+            return {"name": name, "url": url, "healthy": healthy}
+
+        with ThreadPoolExecutor(max_workers=len(urls)) as pool:
+            return list(pool.map(probe, urls.items()))
+
+    @app.post("/api/call")
+    def call(body: CallBody):
+        if body.target not in urls:
+            raise ValidationFailed("unknown_target", "The target is not in the service directory")
+        token = None
+        if body.caller is not None:
+            if body.caller not in directory.names():
+                raise ValidationFailed("unknown_caller", "The caller is not in the service directory")
+            if body.target == GATEWAY:
+                raise ValidationFailed("no_service_token_via_gateway",
+                                       "Service tokens are never sent through the gateway")
+        check_path(body.path)
+        if body.caller is not None:
+            token = service_token(body.caller, settings.keys_dir, body.target)
+        return send(client, urls[body.target], method=body.method, path=body.path, body=body.body,
+                    token=token)
+
+    app.mount("/static", StaticFiles(directory=STATIC_DIR), name="static")
+    return app
+
+
+def main() -> None:
+    import uvicorn
+
+    settings = DevConsoleSettings()
+    # uvicorn's own logging only: request lines for the console, never bodies or upstream URLs.
+    uvicorn.run(build_app(settings), host=settings.host, port=settings.port, proxy_headers=False)
+
+
+if __name__ == "__main__":
+    main()

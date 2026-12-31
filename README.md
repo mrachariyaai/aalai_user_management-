@@ -13,7 +13,8 @@ universal access, notifications, events and audit.
 ```bash
 /usr/bin/python3.10 -m venv .venv
 .venv/bin/pip install -r requirements-dev.txt
-.venv/bin/pip install -e shared/python/aalai_common -e services/events -e services/audit -e gateway
+.venv/bin/pip install -e shared/python/aalai_common -e services/events -e services/audit -e services/identity \
+  -e gateway -e tools/dev-console
 .venv/bin/pytest            # unit + service tests
 .venv/bin/pytest -m e2e     # cross-service tests (launch real processes)
 ```
@@ -26,7 +27,7 @@ real service processes on ports 9100–9112 and 9199 (`shared/security/services.
 ## Running locally
 
 ```bash
-scripts/dev.sh start            # keys, migrations, then events, audit and gateway
+scripts/dev.sh start            # keys, migrations, then events, audit, identity and gateway
 scripts/dev.sh status           # up/down per service
 curl -s localhost:8100/readyz   # the gateway's view of every upstream
 scripts/dev.sh stop             # stops only the processes dev.sh started
@@ -44,3 +45,24 @@ scripts/dev.sh restart audit    # any command takes service names
   `var/logs/`, PIDs in `var/run/`.
 - Audit chain check: `.venv/bin/python scripts/verify_audit_chain.py --env dev` (exit 1 if the chain or a personal-field digest is wrong).
 - Gateway options (JSON env values): `AALAI_GATEWAY_CORS_ORIGINS`, `AALAI_GATEWAY_EXTRA_ROUTES`.
+
+## Dev console
+
+A single web page for testing the platform while it is being built. It is a developer tool, not a
+product app: it holds the dev service keys and calls services as any of them.
+
+```bash
+scripts/dev.sh start                              # the services it talks to
+.venv/bin/python -m aalai_dev_console.main        # foreground; open http://127.0.0.1:3199
+```
+
+- Check the health of every service and the platform version.
+- Create and fetch identities, look up and add identifiers, touch devices, link and resolve
+  external ids, read DID documents, compute pseudonyms, and verify the audit chain.
+- Send any raw request, choosing the target service and the caller to act as ("(no token)" to see
+  a 401). Service tokens are never sent through the gateway.
+- "My account" stays disabled until sign-in arrives (Plan 2 Tasks 7-8).
+
+It refuses to start with `AALAI_ENV=prod` or on a non-loopback `AALAI_HOST`, and answers only
+requests addressed to a loopback name. `AALAI_PORT` and `AALAI_GATEWAY_URL` change the port and the
+gateway it uses. Request and response bodies are never logged; history lives only in the page.

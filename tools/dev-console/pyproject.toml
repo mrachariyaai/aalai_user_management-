@@ -1,0 +1,16 @@
+[build-system]
+requires = ["setuptools>=68"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "aalai-dev-console"
+version = "0.1.0"
+description = "AALAI Dev Console: a development-only web page for testing the platform services"
+requires-python = ">=3.10"
+dependencies = ["aalai-common"]
+
+[tool.setuptools.packages.find]
+include = ["aalai_dev_console*"]
+
+[tool.setuptools.package-data]
+aalai_dev_console = ["static/*"]
