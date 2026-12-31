@@ -67,7 +67,9 @@ def test_edit_name_and_language_round_trip(env, person):
 
 
 @pytest.mark.parametrize("name", ["", "   ", "a" * 101, "Priya\u202eRaman", "Priya\u2066x", "Priya\x07",
-                                  "Pri\nya", "\ufeffPriya", "Priya\x00", "Priya\u200eRaman"])
+                                  "Pri\nya", "\ufeffPriya", "Priya\x00", "Priya\u200eRaman",
+                                  "Priya\u2028Raman", "Priya\u2029Raman", "Priya\u061cRaman", "Priya\u200bRaman",
+                                  "Priya\u2060Raman", "\u200b", "\u200d", "\u00ad", "- . -"])
 def test_display_name_rules(env, person, name):
     _, auth = person
     resp = _patch(env, auth, {"display_name": name})
@@ -87,6 +89,7 @@ def test_display_name_rules_refuse_a_lone_surrogate(env, person):
 @pytest.mark.parametrize("name, stored", [
     ("Jose\u0301", "Jos\u00e9"),
     ("\u0d15\u0d3e\u0d30\u0d4d\u200d\u0d24\u0d4d\u0d24\u0d3f\u0d15\u0d4d",) * 2,
+    ("\u0645\u06cc\u200c\u0631\u0632\u0627",) * 2,  # Persian, with a ZWNJ
     ("a" * 100,) * 2,
 ])
 def test_display_name_rules_accept_real_names(env, person, name, stored):

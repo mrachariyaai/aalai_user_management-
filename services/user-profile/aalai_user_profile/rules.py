@@ -12,8 +12,11 @@ CHANNELS = ("in_app", "email", "sms", "whatsapp", "push")
 CATEGORIES = ("security", "transactional", "marketing")
 OPTIONAL_CATEGORIES = ("transactional", "marketing")  # design §10: security notices always deliver
 
-# Text direction marks, embeddings, overrides and isolates, and the BOM. ZWJ and ZWNJ stay: names need them.
-_REFUSED_IN_NAMES = frozenset("\u200e\u200f\u202a\u202b\u202c\u202d\u202e\u2066\u2067\u2068\u2069\ufeff")
+# Refused anywhere in a display name: controls (Cc), surrogates (Cs), line and paragraph separators (Zl, Zp) and
+# invisible format characters (Cf: direction controls, the BOM, zero-width space...). ZWNJ and ZWJ are Cf too, but
+# stay: names need them. A name also needs a letter or digit, so that it cannot be blank to the eye.
+_REFUSED_CATEGORIES = ("Cc", "Cs", "Cf", "Zl", "Zp")
+_JOINERS = ("\u200c", "\u200d")
 _LANGUAGE = re.compile(r"[A-Za-z]{2,3}(-[A-Za-z]{4})?(-([A-Za-z]{2}|[0-9]{3}))?")
 _TIME = re.compile(r"([01]\d|2[0-3]):[0-5]\d", re.ASCII)
 _TIMEZONES = frozenset(zoneinfo.available_timezones())
@@ -21,10 +24,11 @@ _TIMEZONES = frozenset(zoneinfo.available_timezones())
 
 def display_name(value: str) -> str:
     name = unicodedata.normalize("NFC", value.strip())
-    if not 1 <= len(name) <= 100 or any(
-            unicodedata.category(c) in ("Cc", "Cs") or c in _REFUSED_IN_NAMES for c in name):
-        raise ValidationFailed("invalid_display_name",
-                               "A display name is 1 to 100 characters, without control or direction characters")
+    if (not 1 <= len(name) <= 100
+            or any(unicodedata.category(c) in _REFUSED_CATEGORIES and c not in _JOINERS for c in name)
+            or not any(unicodedata.category(c)[0] in "LN" for c in name)):
+        raise ValidationFailed("invalid_display_name", "A display name is 1 to 100 characters with a letter or"
+                               " digit, without control, line-break or invisible characters")
     return name
 
 
