@@ -25,13 +25,16 @@ class TokenIssuer:
         self.clock = clock
 
     def access_token(self, *, sub: str, kind: str, sid: str, scopes: Iterable[str] = (),
-                     client_id: str | None = None, act: str | None = None, amr: Iterable[str] = ()) -> str:
-        """``act`` is the id of whoever the token acts for; ``amr`` how the session was signed in."""
+                     client_id: str | None = None, act: str | None = None, amr: Iterable[str] = (),
+                     issued_at: int | None = None) -> str:
+        """``act`` is the id of whoever the token acts for; ``amr`` how the session was signed in (left out
+        when nothing was: client credentials). ``issued_at`` is the token's ``iat`` if not now, so that a
+        caller can end a session exactly when its token does."""
         if not sid:
             raise ValueError("an access token needs a session id: without one it could not be revoked")
         if kind not in KINDS:
             raise ValueError(f"unknown token kind {kind!r}")
-        iat = int(self.clock())
+        iat = int(self.clock()) if issued_at is None else issued_at
         claims = {"iss": self.issuer, "aud": PLATFORM_AUDIENCE, "sub": sub, "iat": iat, "exp": iat + self.ttl_s,
                   "jti": new_ulid(), "aalai_kind": kind, "sid": sid}
         scope = " ".join(scopes)
@@ -41,7 +44,8 @@ class TokenIssuer:
             claims["client_id"] = claims["azp"] = client_id
         if act:
             claims["act"] = {"sub": act}
-        claims["amr"] = list(amr)
+        if amr:
+            claims["amr"] = list(amr)
         key = self.keys.signer()
         return jwt.encode(claims, key.private_key, algorithm="ES256",
                           headers={"typ": ACCESS_TOKEN_TYPE, "kid": key.kid})

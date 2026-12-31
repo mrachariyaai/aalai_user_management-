@@ -46,6 +46,7 @@ class CallBody(BaseModel):
     method: Literal["GET", "POST", "PUT", "DELETE"]
     path: str
     body: dict | None = None
+    form: dict[str, str] | None = None  # sent form-encoded instead of a JSON body (the OAuth token endpoint)
     caller: str | None = Field(None, alias="as")
     bearer: str | None = None  # a signed-in person's access token, for the gateway only; never logged
 
@@ -140,6 +141,8 @@ def build_app(settings: DevConsoleSettings, *, transport: httpx.BaseTransport | 
     def call(body: CallBody):
         if body.target not in urls:
             raise ValidationFailed("unknown_target", "The target is not in the service directory")
+        if body.body is not None and body.form is not None:
+            raise ValidationFailed("body_and_form", "Send a JSON body or a form, not both")
         if body.bearer is not None:
             check_bearer(body)
         token = body.bearer
@@ -153,7 +156,7 @@ def build_app(settings: DevConsoleSettings, *, transport: httpx.BaseTransport | 
         if body.caller is not None:
             token = service_token(body.caller, settings.keys_dir, body.target)
         return send(client, urls[body.target], method=body.method, path=body.path, body=body.body,
-                    token=token)
+                    form=body.form, token=token)
 
     app.mount("/static", StaticFiles(directory=STATIC_DIR), name="static")
     return app

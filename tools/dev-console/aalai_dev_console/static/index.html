@@ -485,6 +485,59 @@
         </form>
       </section>
 
+      <section data-title="OIDC">
+        <p class="hint">Plays a third-party application signing a person in with AALAI (authorization code with
+          PKCE), and an agent getting a token for itself (client credentials). AALAI's own apps sign in on the Sign
+          in tab instead, with no client ID. The verifier, state, nonce and tokens are kept in page memory only.</p>
+        <form method="post" autocomplete="off" id="oidc-pkce-form">
+          <h2>1. Make a PKCE pair</h2>
+          <p class="hint">A random code verifier and its S256 challenge, made in this page with WebCrypto, with a
+            random state and nonce. S256 is the only method AALAI accepts.</p>
+          <button>Make a PKCE pair</button>
+          <p>Code verifier</p>
+          <pre id="oidc-verifier"></pre>
+          <p>Code challenge (S256)</p>
+          <pre id="oidc-challenge"></pre>
+        </form>
+        <form method="post" autocomplete="off" id="oidc-authorize-form">
+          <h2>2. Authorize, as the signed-in person</h2>
+          <p class="hint">POST /v1/oauth/authorize (gateway) with the signed-in person's own token, as AALAI's sign-in
+            page does after GET /v1/oauth/authorize sends the browser there. The redirect URI must be one the
+            application registered, exactly. A code works once, for 60 seconds.</p>
+          <label>Application client ID <input name="client_id" required></label>
+          <label>Redirect URI (as registered) <input name="redirect_uri" required></label>
+          <label>Scope <input name="scope" value="openid" required></label>
+          <button>Authorize</button>
+          <p>Redirect to</p>
+          <pre id="oidc-redirect-to"></pre>
+        </form>
+        <form method="post" autocomplete="off" id="oidc-exchange-form">
+          <h2>3. Exchange the code, as the application</h2>
+          <p class="hint">POST /v1/oauth/token (gateway), form-encoded, with the code verifier from step 1. A
+            confidential application signs a client assertion (private_key_jwt) with the key made on the
+            Applications &amp; agents tab; a public one sends none.</p>
+          <label>Code <input name="code" required></label>
+          <label>Client authentication <select name="auth">
+            <option value="none">none (public application)</option>
+            <option value="private_key_jwt">private_key_jwt (confidential application)</option></select></label>
+          <button>Exchange</button>
+          <p>ID token claims (decoded in this page, not verified: an application checks the signature against the
+            JWKS, and the issuer, audience, nonce and expiry)</p>
+          <pre id="oidc-id-token-claims"></pre>
+          <button type="button" id="oidc-userinfo-button">Get userinfo with the application's token</button>
+          <p class="hint">GET /v1/oauth/userinfo (gateway)</p>
+          <pre id="oidc-userinfo"></pre>
+        </form>
+        <form method="post" autocomplete="off" id="oidc-client-credentials-form">
+          <h2>Client credentials, as an agent</h2>
+          <p class="hint">POST /v1/oauth/token (gateway) with grant_type client_credentials and a client assertion
+            signed with the key made on the Applications &amp; agents tab: register the agent with that key's public
+            JWK first. The token lasts 10 minutes and has no refresh token.</p>
+          <label>Agent (or confidential application) client ID <input name="client_id" required></label>
+          <button>Get a token</button>
+        </form>
+      </section>
+
       <section data-title="Raw request">
         <form method="post" autocomplete="off" data-call="raw">
           <h2>Raw request</h2>
@@ -510,5 +563,6 @@
   </main>
 
   <script src="/static/app.js"></script>
+  <script src="/static/oidc.js"></script>
 </body>
 </html>

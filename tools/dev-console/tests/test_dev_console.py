@@ -75,12 +75,12 @@ def test_page_is_branded_and_uses_no_external_assets(dev):
     client = console(dev)
     page = client.get("/")
     assert page.status_code == 200 and "AALAI Dev Console" in page.text
-    for asset in ("/static/app.js", "/static/style.css"):
+    for asset in ("/static/app.js", "/static/oidc.js", "/static/style.css"):
         assert client.get(asset).status_code == 200
     assert client.get("/healthz").json() == {"status": "ok"}
     static = REPO_ROOT / "tools" / "dev-console" / "aalai_dev_console" / "static"
     files = [f for f in static.iterdir() if f.is_file()]
-    assert len(files) == 3
+    assert len(files) == 4
     for f in files:
         text = f.read_text()
         assert "http://" not in text and "https://" not in text, f.name
@@ -156,6 +156,51 @@ def test_recovery_tab_recovers_by_code_and_through_a_second_channel():
         assert used in script, used
     recover = script[script.index("async function recoverWithCode"):]
     assert "signedIn(reply.body)" in recover[:recover.index("function setUpRecovery")]
+
+
+def test_oidc_tab_runs_the_code_flow_and_client_credentials():
+    static = REPO_ROOT / "tools" / "dev-console" / "aalai_dev_console" / "static"
+    page, script = (static / "index.html").read_text(), (static / "oidc.js").read_text()
+    assert page.index('<script src="/static/app.js"></script>') < page.index('<script src="/static/oidc.js"></script>')
+    section = page[page.index('<section data-title="OIDC">'):]
+    section = section[:section.index("</section>")]
+    for shown in ('id="oidc-pkce-form"', 'id="oidc-verifier"', 'id="oidc-challenge"', 'id="oidc-authorize-form"',
+                  'id="oidc-redirect-to"', 'id="oidc-exchange-form"', 'id="oidc-id-token-claims"',
+                  'id="oidc-userinfo"', 'id="oidc-client-credentials-form"', "not verified"):
+        assert shown in section, shown
+    # PKCE with WebCrypto (S256 only); the person's own token authorizes; the code is exchanged form-encoded;
+    # client credentials are signed with the key from the "Applications & agents" key helper.
+    for used in ("crypto.getRandomValues", 'crypto.subtle.digest("SHA-256"', 'code_challenge_method: "S256"',
+                 'mine("POST", "/v1/oauth/authorize"', "/v1/oauth/token", "form:", 'grant_type: "authorization_code"',
+                 "/v1/oauth/userinfo", 'grant_type: "client_credentials"', "proofKeys.privateKey",
+                 "urn:ietf:params:oauth:client-assertion-type:jwt-bearer", "token_endpoint", "textContent"):
+        assert used in script, used
+    assert "innerHTML" not in script and "eval(" not in script
+    app = (static / "app.js").read_text()
+    assert "if (request.form) call.form = request.form;" in app  # makeCall passes a form through
+
+
+def test_call_sends_a_form_encoded_body(dev):
+    upstream = Upstream()
+    client = console(dev, upstream)
+    form = {"grant_type": "authorization_code", "code": "c&d=e", "redirect_uri": "x y"}
+    resp = call(client, target="gateway", method="POST", path="/v1/oauth/token", form=form, **{"as": None})
+    assert resp.status_code == 200, resp.text
+    [sent] = upstream.sent
+    assert sent.headers["content-type"] == "application/x-www-form-urlencoded"
+    assert sent.content == b"grant_type=authorization_code&code=c%26d%3De&redirect_uri=x+y"
+    assert "authorization" not in sent.headers
+    both = call(client, target="gateway", method="POST", path="/v1/oauth/token", form=form, body={"a": 1},
+                **{"as": None})
+    assert both.status_code == 422 and both.json()["error"]["code"] == "body_and_form"
+    for bad in ({"a": 1}, {"a": ["x"]}, "grant_type=x"):
+        resp = call(client, target="gateway", method="POST", path="/v1/oauth/token", form=bad, **{"as": None})
+        assert resp.status_code == 422, bad
+    # json.dumps escapes a lone surrogate, which the client's own encoder cannot send
+    surrogate = client.post("/api/call", headers={"content-type": "application/json"}, content=json.dumps(
+        {"target": "gateway", "method": "POST", "path": "/v1/oauth/token", "form": {"code": "\ud800"}}))
+    assert surrogate.status_code == 422 and surrogate.json()["error"]["code"] == "invalid_form"
+    assert len(upstream.sent) == 1
 
 
 def test_call_signs_a_service_token_as_the_chosen_caller(dev):

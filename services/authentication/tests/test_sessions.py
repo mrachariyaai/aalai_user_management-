@@ -15,6 +15,7 @@ import pytest
 from cryptography.hazmat.primitives import serialization
 from cryptography.hazmat.primitives.asymmetric import ec
 from fastapi.testclient import TestClient
+from jwt.algorithms import ECAlgorithm
 from sqlalchemy import text
 
 from aalai_authentication.identity_client import DeviceInfo, HttpIdentityClient
@@ -143,13 +144,16 @@ def test_jwks_and_discovery_published(env):
         "userinfo_endpoint": issuer + "/v1/oauth/userinfo",
         "jwks_uri": issuer + "/.well-known/jwks.json",
         "response_types_supported": ["code"],
+        "response_modes_supported": ["query"],
         "grant_types_supported": ["authorization_code", "refresh_token", "client_credentials"],
         "code_challenge_methods_supported": ["S256"],
         "subject_types_supported": ["public"],
         "id_token_signing_alg_values_supported": ["ES256"],
         "token_endpoint_auth_methods_supported": ["none", "private_key_jwt"],
+        "token_endpoint_auth_signing_alg_values_supported": ["ES256"],
         "scopes_supported": ["openid"],
-        "claims_supported": ["sub", "aalai_did"],
+        "claims_supported": ["iss", "sub", "aud", "azp", "exp", "iat", "auth_time", "nonce", "amr", "sid",
+                             "aalai_did"],
     }
 
 
@@ -725,6 +729,23 @@ def test_fake_identity_mirrors_identity_internal_api(env, real_identity):
     assert registered.status_code == 201, registered.text
     assert _shape(real.get_client(registered.json()["client_id"])) == \
         _shape(fake.get_client(fake.add_client()["client_id"]))
+
+    signing = ec.generate_private_key(ec.SECP256R1())
+    jwk = {k: v for k, v in json.loads(ECAlgorithm.to_jwk(signing.public_key())).items()
+           if k in ("kty", "crv", "x", "y")}
+    proof = jwt.encode({"aud": "did:web:id.aalai.test", "sub": owner, "purpose": "agent", "iat": int(time.time())},
+                       signing, algorithm="ES256", headers={"typ": "aalai-key-proof+jwt"})
+    encryption = json.loads(ECAlgorithm.to_jwk(ec.generate_private_key(ec.SECP256R1()).public_key()))
+    agent = real_identity["app"].post(
+        "/v1/agents", headers=_bearer(real_identity["users"].token(owner)),
+        json={"name": "Helper", "description": "Files the books", "signing_jwk": jwk, "encryption_jwk": encryption,
+              "key_proof": proof})
+    assert agent.status_code == 201, agent.text
+    real_agent = real.get_client(agent.json()["agent_id"])
+    fake_agent = fake.get_client(fake.add_agent(jwk=jwk)["client_id"])
+    assert _shape(real_agent) == _shape(fake_agent)
+    assert {k: real_agent[k] for k in ("kind", "client_type", "redirect_uris", "jwks", "status")} == \
+        {k: fake_agent[k] for k in ("kind", "client_type", "redirect_uris", "jwks", "status")}
 
 
 @pytest.mark.parametrize("failure", [

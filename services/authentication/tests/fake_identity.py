@@ -109,3 +109,21 @@ class FakeIdentity:
                                    "redirect_uris": redirect_uris or ["https://app.example/callback"],
                                    "jwks": jwks or [], "trust_level": "unverified"}
         return dict(self.clients[client_id])
+
+    def add_agent(self, *, jwk: dict, name: str = "Test agent") -> dict:
+        """A registered agent, as ``GET /internal/v1/clients/{id}`` reports it: confidential, never
+        redirected to, and signing with the public half of ``jwk``."""
+        agent_id = new_id("agt")
+        self.identities[agent_id] = {"id": agent_id, "kind": "agent", "did": f"did:key:z{new_ulid()}",
+                                     "status": "active"}
+        self.clients[agent_id] = {"client_id": agent_id, "kind": "agent", "status": "active", "name": name,
+                                  "client_type": "confidential", "redirect_uris": [],
+                                  "jwks": [{k: jwk[k] for k in ("kty", "crv", "x", "y")}],
+                                  "trust_level": "unverified"}
+        return dict(self.clients[agent_id])
+
+    def set_status(self, identity_id: str, status: str) -> None:
+        """An identity (and the client it is) suspended or reactivated."""
+        self.identities[identity_id]["status"] = status
+        if identity_id in self.clients:
+            self.clients[identity_id]["status"] = status

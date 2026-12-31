@@ -163,9 +163,12 @@ async function fetchJson(url, options) {
 }
 
 // Sends one call through the console; the service's answer ({status, body}), or null if there was none.
-// ``edge`` calls (signing in) and ``bearer`` calls (the person's own) always go to the gateway.
+// ``edge`` calls (signing in) and ``bearer`` calls always go to the gateway. ``bearer: true`` sends the signed-in
+// person's own token; a string sends that token (an application's, from the OIDC tab). ``form`` is sent
+// form-encoded instead of a JSON body, as the OAuth token endpoint takes it.
 async function makeCall(request) {
-  if (request.bearer && !person.accessToken) {
+  const bearer = request.bearer === true ? person.accessToken : request.bearer;
+  if (request.bearer && !bearer) {
     show("Not sent", "Sign in first (the Sign in tab)");
     return null;
   }
@@ -174,7 +177,8 @@ async function makeCall(request) {
   const actAs = target === "gateway" ? NO_TOKEN : $("act-as").value;
   const call = { target, method: request.method, path: request.path, body: request.body ?? null,
                  as: actAs || null };
-  if (request.bearer) call.bearer = person.accessToken;
+  if (request.form) call.form = request.form;
+  if (bearer) call.bearer = bearer;
   const entry = { method: call.method, target, path: call.path, status: "failed", summary: "", body: null };
   let reply = null;
   try {

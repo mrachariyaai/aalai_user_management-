@@ -60,7 +60,9 @@ class RequestAuditMiddleware:
         reason = None
         if status >= 400:
             try:
-                reason = json.loads(captured["body"])["error"]["code"]
+                error = json.loads(captured["body"])["error"]
+                # The platform's envelope, or RFC 6749's bare error code (the OAuth endpoints).
+                reason = error if isinstance(error, str) else error["code"]
             except Exception:
                 reason = f"http_{status}"
         result = "success" if status < 400 else ("denied" if status in (401, 403) else "error")

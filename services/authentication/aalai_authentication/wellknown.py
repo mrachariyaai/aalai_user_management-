@@ -13,26 +13,42 @@ from aalai_common.context import RequestContext
 router = APIRouter()
 
 
+AUTHORIZATION_PATH = "/v1/oauth/authorize"
+TOKEN_PATH = "/v1/oauth/token"
+USERINFO_PATH = "/v1/oauth/userinfo"
+JWKS_PATH = "/.well-known/jwks.json"
+
+
+def token_endpoint(issuer: str) -> str:
+    """The token endpoint's URL: what a client assertion's ``aud`` must name."""
+    return issuer.rstrip("/") + TOKEN_PATH
+
+
 def discovery_document(issuer: str) -> dict:
+    """What ``api_oidc`` implements; ``test_discovery_matches_implementation`` holds the two together."""
     base = issuer.rstrip("/")
     return {
         "issuer": issuer,
-        "authorization_endpoint": base + "/v1/oauth/authorize",
-        "token_endpoint": base + "/v1/oauth/token",
-        "userinfo_endpoint": base + "/v1/oauth/userinfo",
-        "jwks_uri": base + "/.well-known/jwks.json",
+        "authorization_endpoint": base + AUTHORIZATION_PATH,
+        "token_endpoint": token_endpoint(issuer),
+        "userinfo_endpoint": base + USERINFO_PATH,
+        "jwks_uri": base + JWKS_PATH,
         "response_types_supported": ["code"],
+        "response_modes_supported": ["query"],
         "grant_types_supported": ["authorization_code", "refresh_token", "client_credentials"],
         "code_challenge_methods_supported": ["S256"],
-        "subject_types_supported": ["public"],
+        "subject_types_supported": ["public"],  # one AALAI ID for a person, whichever application asks
         "id_token_signing_alg_values_supported": ["ES256"],
         "token_endpoint_auth_methods_supported": ["none", "private_key_jwt"],
+        "token_endpoint_auth_signing_alg_values_supported": ["ES256"],
         "scopes_supported": ["openid"],
-        "claims_supported": ["sub", "aalai_did"],
+        # The id_token's claims and userinfo's; none of them is a personal value.
+        "claims_supported": ["iss", "sub", "aud", "azp", "exp", "iat", "auth_time", "nonce", "amr", "sid",
+                             "aalai_did"],
     }
 
 
-@router.get("/.well-known/jwks.json")
+@router.get(JWKS_PATH)
 def jwks(request: Request, ctx: RequestContext = access(AccessClass.PUBLIC)):
     return request.app.state.token_keys.jwks()
 

@@ -1,9 +1,13 @@
-"""Refreshing tokens, signing out, and a person's own sessions."""
+"""Refreshing tokens, signing out, and a person's own sessions.
+
+Listing and ending a person's sessions is for the person alone (``logins.direct_user``): an
+application holding a token of theirs may only sign itself out.
+"""
 from __future__ import annotations
 
 from datetime import timedelta
 
-from fastapi import APIRouter, Request, Response
+from fastapi import APIRouter, Depends, Request, Response
 from fastapi.responses import JSONResponse
 from pydantic import BaseModel
 from sqlalchemy import text
@@ -14,6 +18,7 @@ from aalai_common.context import RequestContext
 from aalai_common.errors import NotFound, Unauthorized
 from aalai_common.uow import unit_of_work
 
+from .logins import direct_user
 from .responses import REFRESH_COOKIE, clear_refresh_cookie, token_response
 from .sessions import refresh, revoke_session, utc
 
@@ -67,7 +72,7 @@ def logout(request: Request, ctx: RequestContext = access(AccessClass.SELF)):
 
 
 @router.get("/v1/auth/sessions")
-def my_sessions(request: Request, ctx: RequestContext = access(AccessClass.SELF)):
+def my_sessions(request: Request, ctx: RequestContext = Depends(direct_user)):
     """The person's sessions that can still be used; ``current`` is the one this token belongs to."""
     state = request.app.state
     now = utc(state.clock)
@@ -82,7 +87,7 @@ def my_sessions(request: Request, ctx: RequestContext = access(AccessClass.SELF)
 
 
 @router.delete("/v1/auth/sessions/{session_id}", status_code=204)
-def revoke_my_session(session_id: str, request: Request, ctx: RequestContext = access(AccessClass.SELF)):
+def revoke_my_session(session_id: str, request: Request, ctx: RequestContext = Depends(direct_user)):
     state = request.app.state
     with unit_of_work(state.db, ctx) as uow:
         if not (_live_session_of(uow.conn, session_id, ctx.principal.sub)
@@ -98,7 +103,7 @@ def revoke_my_session(session_id: str, request: Request, ctx: RequestContext = a
 
 @router.post("/v1/auth/sessions:revoke-all")
 def revoke_my_sessions(request: Request, body: RevokeAllBody | None = None,
-                       ctx: RequestContext = access(AccessClass.SELF)):
+                       ctx: RequestContext = Depends(direct_user)):
     """Sign out every session of the person; by default all but the current one."""
     state, current = request.app.state, ctx.principal.sid
     except_current = body.except_current if body else True

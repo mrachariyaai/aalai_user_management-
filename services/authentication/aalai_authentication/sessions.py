@@ -48,6 +48,7 @@ class Rotation(BaseModel):
     amr: list[str]
     refresh_token: str  # the new one
     device_id: str | None
+    scope: str | None = None  # what an application's session was granted; None for AALAI's own
 
 
 class RefreshTokenReused(Unauthorized):
@@ -96,10 +97,13 @@ def _insert_refresh_token(uow: UoW, session_id: str, *, parent_id: str | None, n
 
 def start_session(uow: UoW, *, identity_id: str, device_id: str | None, amr: list[str], client_id: str | None,
                   ip: str | None, user_agent: str | None, now: datetime,
-                  settings: AuthSettings, not_after: datetime | None = None) -> tuple[str, str]:
+                  settings: AuthSettings, not_after: datetime | None = None, scope: str | None = None,
+                  issue_refresh: bool = True) -> tuple[str, str | None]:
     """A new session and its first refresh token: ``(session id, refresh token)``.
 
-    It ends ``session_max_age_s`` from ``now``, or at ``not_after`` if that is sooner.
+    It ends ``session_max_age_s`` from ``now``, or at ``not_after`` if that is sooner. ``scope`` is
+    what an application's session was granted, kept for every refresh. ``issue_refresh=False``
+    starts a session that cannot be refreshed (client credentials): its refresh token is ``None``.
     """
     identity_kind(identity_id)
     session_id = new_id("ses")
@@ -107,11 +111,15 @@ def start_session(uow: UoW, *, identity_id: str, device_id: str | None, amr: lis
     if not_after is not None:
         expires_at = min(expires_at, not_after)
     uow.conn.execute(text(
-        "insert into sessions (id, identity_id, device_id, client_id, amr, ip, user_agent, created_at,"
+        "insert into sessions (id, identity_id, device_id, client_id, amr, scope, ip, user_agent, created_at,"
         " last_seen_at, expires_at)"
-        " values (:id, :identity_id, :device_id, :client_id, :amr, :ip, :user_agent, :now, :now, :expires_at)"),
+        " values (:id, :identity_id, :device_id, :client_id, :amr, :scope, :ip, :user_agent, :now, :now,"
+        " :expires_at)"),
         {"id": session_id, "identity_id": identity_id, "device_id": device_id, "client_id": client_id,
-         "amr": list(amr), "ip": ip, "user_agent": user_agent, "now": now, "expires_at": expires_at})
+         "amr": list(amr), "scope": scope, "ip": ip, "user_agent": user_agent, "now": now,
+         "expires_at": expires_at})
+    if not issue_refresh:
+        return session_id, None
     token = _insert_refresh_token(uow, session_id, parent_id=None, now=now, session_expires_at=expires_at,
                                   settings=settings)
     return session_id, token
@@ -146,7 +154,7 @@ def rotate(uow: UoW, refresh_token: str, *, client_id: str | None, now: datetime
     if session_id is None:
         raise _invalid()
     session = conn.execute(text(
-        "select identity_id, device_id, client_id, amr, expires_at, revoked_at from sessions"
+        "select identity_id, device_id, client_id, amr, scope, expires_at, revoked_at from sessions"
         " where id = :id for update"), {"id": session_id}).mappings().one()
     token = conn.execute(text(
         "select id, expires_at, rotated_at, revoked_at from refresh_tokens where token_hash = :hash for update"),
@@ -169,7 +177,8 @@ def rotate(uow: UoW, refresh_token: str, *, client_id: str | None, now: datetime
     conn.execute(text("update sessions set last_seen_at = :now where id = :id"), {"now": now, "id": session_id})
     return Rotation(session_id=session_id, identity_id=session["identity_id"],
                     kind=identity_kind(session["identity_id"]), client_id=session["client_id"],
-                    amr=list(session["amr"]), refresh_token=new_token, device_id=session["device_id"])
+                    amr=list(session["amr"]), refresh_token=new_token, device_id=session["device_id"],
+                    scope=session["scope"])
 
 
 def revoke_session(uow: UoW, revocations: SessionRevocations, session_id: str, reason: str) -> bool:
@@ -203,7 +212,8 @@ def refresh(db: Database, ctx: RequestContext, revocations: SessionRevocations, 
         with unit_of_work(db, ctx) as uow:
             rotation = rotate(uow, refresh_token, client_id=client_id, now=now, settings=settings)
             ctx.principal = Principal(sub=rotation.identity_id, kind=rotation.kind, sid=rotation.session_id,
-                                      client_id=rotation.client_id, amr=rotation.amr)
+                                      client_id=rotation.client_id, amr=rotation.amr,
+                                      scopes=(rotation.scope or "").split())
             uow.audit("auth.token.refreshed", resource_type="session", resource_id=rotation.session_id)
     except RefreshTokenReused as reused:
         with unit_of_work(db, ctx) as uow:

@@ -94,6 +94,12 @@ def _router():
             pass
         return {"ok": True}
 
+    @r.post("/v1/probe/rfc6749-error")
+    def rfc6749_error(ctx: RequestContext = access(AccessClass.PUBLIC)):
+        from fastapi.responses import JSONResponse
+        return JSONResponse({"error": "invalid_grant", "error_description": "No", "request_id": "x"},
+                            status_code=400)
+
     @r.post("/internal/v1/probe")
     def internal(ctx: RequestContext = access(AccessClass.INTERNAL, services=("events",))):
         return {"caller": ctx.extra["caller"]}
@@ -259,6 +265,13 @@ def test_error_response_audited_with_code(env):
     assert env["client"].post("/v1/probe/conflict").status_code == 409
     (a,) = _audits(env)
     assert (a["result"], a["reason"]) == ("error", "already_exists")
+
+
+def test_rfc6749_error_audited_with_its_error(env):
+    """OAuth endpoints answer {"error": "<code>", ...} (RFC 6749 §5.2), not the platform envelope."""
+    assert env["client"].post("/v1/probe/rfc6749-error").status_code == 400
+    (a,) = _audits(env)
+    assert (a["result"], a["reason"]) == ("error", "invalid_grant")
 
 
 def test_malformed_json_returns_422_envelope(env):

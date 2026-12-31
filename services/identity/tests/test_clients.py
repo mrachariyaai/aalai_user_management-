@@ -346,6 +346,36 @@ def test_only_a_direct_user_may_register_or_read_clients(env):
     assert _rows(env, tables) == before
 
 
+def test_application_bound_token_cannot_register_clients(env):
+    """A person's token issued to an application is the application's, never the person: it may not
+    register applications or agents in their name, nor read theirs."""
+    owner = env["create"]()["id"]
+    app_id = _app(env, owner).json()["client_id"]
+    agent_id = _agent(env, owner).json()["agent_id"]
+    before = _rows(env, "select (select count(*) from identities), (select count(*) from event_outbox"
+                        " where type = 'identity.created')")
+    bound = {"Authorization": "Bearer " + env["issuer"].token(owner, client_id=app_id, azp=app_id, amr=["otp"])}
+    app_jwk, signing = _jwk(), _jwk()
+    responses = [
+        env["client"].post("/v1/applications", headers=bound, json={
+            "name": NAME, "client_type": "public", "redirect_uris": [REDIRECT], "jwk": app_jwk,
+            "key_proof": _proof(app_jwk, owner, "application")}),
+        env["client"].post("/v1/agents", headers=bound, json={
+            "name": NAME, "description": DESCRIPTION, "signing_jwk": signing, "encryption_jwk": _jwk(),
+            "key_proof": _proof(signing, owner, "agent")}),
+        env["client"].get("/v1/applications", headers=bound),
+        env["client"].get(f"/v1/applications/{app_id}", headers=bound),
+        env["client"].get("/v1/agents", headers=bound),
+        env["client"].get(f"/v1/agents/{agent_id}", headers=bound),
+    ]
+    for resp in responses:
+        assert resp.status_code == 403, (resp.request.method, resp.url.path, resp.text)
+        assert resp.json()["error"]["code"] == "user_required"
+    assert _rows(env, "select (select count(*) from identities), (select count(*) from event_outbox"
+                      " where type = 'identity.created')") == before
+    assert _get(env, owner, "/v1/applications").status_code == 200  # the person's own token may
+
+
 def _assert_proof_refused(env, resp, why):
     assert resp.status_code == 422, (why, resp.text)
     assert resp.json()["error"]["code"] == "invalid_key_proof", (why, resp.text)

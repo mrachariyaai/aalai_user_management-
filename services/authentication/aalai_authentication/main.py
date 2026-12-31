@@ -14,15 +14,19 @@ from aalai_common.tokens import JwksCache, SessionRevocations, TokenVerifier
 
 from . import SERVICE_NAME, __version__
 from .api_mfa import router as mfa_router
+from .api_oidc import oauth_error_handler
+from .api_oidc import router as oidc_router
 from .api_otp import dev_inbox_router
 from .api_otp import router as otp_router
 from .api_passkeys import router as passkeys_router
 from .api_qr import router as qr_router
 from .api_recovery import router as recovery_router
 from .api_sessions import router as sessions_router
+from .client_auth import ClientAuthenticator
 from .identity_client import HttpIdentityClient, IdentityClient
 from .keys import TokenKeys
 from .mfa import MFA_DEVICE_KEY_LABEL, RECOVERY_CODE_KEY_LABEL, MfaChallenges, RecoveryCodes
+from .oidc import AuthorizationCodes, OAuthError
 from .otp import CODE_KEY_LABEL, DESTINATION_KEY_LABEL, INDEX_KEY_LABEL, OtpStore, RegistrationTokens
 from .passkeys import Passkeys
 from .qr import QrSessions
@@ -33,6 +37,7 @@ from .settings import AuthSettings
 from .tokens import TokenIssuer
 from .totp import TOTP_KEY_LABEL, Totp
 from .wellknown import router as wellknown_router
+from .wellknown import token_endpoint
 
 SWEEP_INTERVAL_S = 60
 
@@ -66,7 +71,7 @@ def build_app(settings: AuthSettings, *, kv: KV | None = None, clock: Callable[[
     verifier = TokenVerifier(settings.auth_issuer, PLATFORM_AUDIENCE, JwksCache(lambda: keys.jwks()), revocations)
     app = create_service(settings, title="AALAI Authentication",
                          routers=[wellknown_router, sessions_router, otp_router, passkeys_router, mfa_router,
-                                  qr_router, recovery_router],
+                                  qr_router, recovery_router, oidc_router],
                          event_handlers={"device.revoked": device_revoked_handler(revocations)},
                          subscriptions=["device.revoked"], background=[sweeper_loop], verifier=verifier,
                          kv=kv, version=__version__)
@@ -78,8 +83,10 @@ def build_app(settings: AuthSettings, *, kv: KV | None = None, clock: Callable[[
     app.state.identity = identity or HttpIdentityClient(app.state.signer, app.state.directory)
     app.state.sweeper = SessionSweeper(app.state.db, revocations, settings, SERVICE_NAME)
     app.state.qr = QrSessions(keys, revocations, ttl_s=settings.qr_ttl_s)  # in this service's database
-    # One-time codes, passkey challenges and MFA tokens live in this service's own KV; only revocations
-    # are shared.
+    # OpenID Connect for applications: its refusals are in the RFC 6749 shape.
+    app.add_exception_handler(OAuthError, oauth_error_handler)
+    # One-time codes, passkey challenges, MFA tokens and authorization codes live in this service's own
+    # KV; only revocations are shared.
     master = LocalKeyManager.load_or_create(settings.master_key_path)
     destinations, index_key = FieldCipher(master.derive(DESTINATION_KEY_LABEL)), master.derive(INDEX_KEY_LABEL)
     app.state.otp = OtpStore(app.state.kv, destinations, index_key, master.derive(CODE_KEY_LABEL), clock,
@@ -90,6 +97,8 @@ def build_app(settings: AuthSettings, *, kv: KV | None = None, clock: Callable[[
     app.state.mfa = MfaChallenges(app.state.kv, FieldCipher(master.derive(MFA_DEVICE_KEY_LABEL)), clock)
     app.state.recovery_codes = RecoveryCodes(master.derive(RECOVERY_CODE_KEY_LABEL))
     app.state.recovery_limits = RecoveryLimits(app.state.kv, index_key, clock)
+    app.state.oauth_codes = AuthorizationCodes(app.state.kv, clock)
+    app.state.client_auth = ClientAuthenticator(app.state.kv, token_endpoint(settings.auth_issuer), clock)
     app.state.otp_sender = otp_sender or DevInboxSender(
         app.state.kv, FieldCipher(master.derive(INBOX_KEY_LABEL)), index_key, clock)
     if isinstance(app.state.otp_sender, DevInboxSender):

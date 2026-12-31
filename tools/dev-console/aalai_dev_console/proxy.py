@@ -9,7 +9,7 @@ from __future__ import annotations
 import json
 import time
 from pathlib import Path
-from urllib.parse import unquote
+from urllib.parse import unquote, urlencode
 
 import httpx
 
@@ -57,12 +57,21 @@ def service_token(caller: str, keys_dir: Path, audience: str) -> str:
 
 
 def send(client: httpx.Client, base_url: str, *, method: str, path: str, body: dict | None,
-         token: str | None) -> dict:
-    """The service's answer as data, whatever its status; 502 if there is no answer."""
+         token: str | None, form: dict[str, str] | None = None) -> dict:
+    """The service's answer as data, whatever its status; 502 if there is no answer.
+
+    ``form`` is sent form-encoded, as the OAuth token endpoint takes it; else ``body`` as JSON.
+    """
     headers, content = {}, None
     if body is not None:
         headers["Content-Type"] = "application/json"
         content = json.dumps(body).encode()  # ASCII escapes: any typed value can be sent
+    elif form is not None:
+        headers["Content-Type"] = "application/x-www-form-urlencoded"
+        try:
+            content = urlencode(form).encode()
+        except UnicodeEncodeError:  # a lone surrogate cannot be sent
+            raise ValidationFailed("invalid_form", "A form value cannot be sent") from None
     if token:
         headers["Authorization"] = f"Bearer {token}"
     started = time.perf_counter()
