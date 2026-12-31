@@ -912,8 +912,9 @@ tests build the app on `pg.create_database()` + `apply_migrations` with `MemoryK
     - `client_credentials` (agents and confidential applications, `private_key_jwt`) →
       an access token with `aalai_kind` `agent`/`application`, no scopes, a session row
       (so it is revocable), and no refresh token. The client assertion must have `iss` =
-      `sub` = `client_id`, `aud` = the token endpoint URL, `exp` ≤ 300 s ahead, and a
-      `jti` not seen before (KV).
+      `sub` = `client_id`, `aud` = the issuer identifier (`settings.auth_issuer`, a single
+      string), `exp` ≤ 300 s ahead, and a `jti` not seen before (KV).
+      (changed by the Task 13 review ruling: audience-injection defence)
     - Errors: RFC 6749 shape `{"error", "error_description", "request_id"}`, status 400
       (401 `invalid_client`).
   - id_token: ES256, `iss`, `sub` (AALAI ID), `aud` = `client_id`, `azp`, `exp` (600 s),

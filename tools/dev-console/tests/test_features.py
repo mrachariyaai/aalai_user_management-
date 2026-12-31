@@ -182,3 +182,23 @@ def test_a_run_shows_planned_services_as_planned_and_explains_the_code_limit():
     passed = sum(row[0] == "pass" for row in counted)
     assert f"{passed} of {len(counted)} passed on the last run" in page["summary"]
     assert "not built" not in page["summary"]
+
+
+# The same page, its Services tab checked: user-profile is not built yet (FEATURES.md plans it), identity is down.
+HEALTH = PAGE[:PAGE.index("// Pressed at once")].replace(
+    '[{ name: "user-profile" }]', '[{ name: "user-profile", feature: "PF-03 User Profile", plan: "Plan 4" }]') + r"""
+vm.runInContext("checkHealth()", context).then(() => console.log(JSON.stringify(
+  ids["health"].children.map((row) => [row.children[0].textContent, row.children[2].className,
+                                       row.children[2].textContent]))));
+"""
+
+
+@pytest.mark.skipif(shutil.which("node") is None, reason="Node runs the page's scripts")
+def test_services_tab_shows_a_service_not_built_yet_with_its_plan():
+    done = subprocess.run(["node", "-e", HEALTH, str(STATIC)], capture_output=True, text=True, timeout=30, check=True)
+    assert json.loads(done.stdout) == [["gateway", "up", "up"],
+                                       ["user-profile", "planned", "not built yet (Plan 4)"],
+                                       ["identity", "down", "down"]]  # built, so down means down
+    health = (STATIC / "app.js").read_text(encoding="utf-8")
+    health = health[health.index("async function checkHealth"):health.index("const tabs = ")]
+    assert "innerHTML" not in health  # the plan is FEATURES.md text: shown as text

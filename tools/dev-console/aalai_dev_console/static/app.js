@@ -231,14 +231,23 @@ function renderHistory() {
   }));
 }
 
+// A service that does not answer is "down", unless FEATURES.md plans it: then it is not built yet, and the
+// plan that builds it is named. As text, like everything read from the console.
+function healthCell(service, plans) {
+  if (service.healthy) return element("td", "up", "up");
+  if (plans.has(service.name)) return element("td", `not built yet (${plans.get(service.name)})`, "planned");
+  return element("td", "down", "down");
+}
+
 async function checkHealth() {
   try {
-    const [services, versions] = await Promise.all([fetchJson("/api/services"), fetchJson("/api/version")]);
+    const [services, versions, features] = await Promise.all(
+      [fetchJson("/api/services"), fetchJson("/api/version"), fetchJson("/api/features")]);
     $("versions").textContent = `Platform ${versions.data.platform}, console ${versions.data.console}`;
+    const plans = new Map(features.resp.ok ? features.data.planned.map((row) => [row.name, row.plan]) : []);
     $("health").replaceChildren(...services.data.map((service) => {
       const row = element("tr");
-      row.append(element("td", service.name), element("td", service.url),
-                 element("td", service.healthy ? "up" : "down", service.healthy ? "up" : "down"));
+      row.append(element("td", service.name), element("td", service.url), healthCell(service, plans));
       return row;
     }));
   } catch (error) {
