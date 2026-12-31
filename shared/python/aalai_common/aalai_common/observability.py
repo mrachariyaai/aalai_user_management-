@@ -62,9 +62,12 @@ async def _send_json(send, status: int, body: dict) -> None:
 class RequestContextMiddleware:
     """Builds the RequestContext, echoes X-Request-ID, enforces the body limit, records metrics."""
 
-    def __init__(self, app, service_name: str):
+    def __init__(self, app, service_name: str, trust_forwarded_for: bool = True):
         self.app = app
         self.service = service_name
+        # Services sit behind the gateway and take the client IP from its X-Forwarded-For;
+        # the gateway is the edge and must use the socket peer (a client can send any XFF).
+        self.trust_forwarded_for = trust_forwarded_for
 
     async def __call__(self, scope, receive, send):
         if scope["type"] != "http":
@@ -73,7 +76,7 @@ class RequestContextMiddleware:
         rid = rid if rid and _REQ_ID_RE.match(rid) else new_ulid()
         tp = _TRACEPARENT_RE.match(_header(scope, b"traceparent") or "")
         trace_id = tp.group(1) if tp else os.urandom(16).hex()
-        xff = _header(scope, b"x-forwarded-for")
+        xff = _header(scope, b"x-forwarded-for") if self.trust_forwarded_for else None
         ip = xff.split(",")[0].strip() if xff else (scope.get("client") or (None,))[0]
         ctx = RequestContext(request_id=rid, trace_id=trace_id, service=self.service, ip=ip,
                              user_agent=(_header(scope, b"user-agent") or "")[:300] or None)
