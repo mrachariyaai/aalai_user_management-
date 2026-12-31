@@ -5,6 +5,8 @@ from aalai_common.config import ServiceSettings
 
 # The portal origins the gateway admits (its CORS origins): where passkey ceremonies come from.
 PORTAL_ORIGINS = [f"http://{host}:{port}" for host in ("localhost", "127.0.0.1") for port in range(3100, 3104)]
+# The dev console (tools/dev-console), opened by the RP ID's name: in dev it may hold passkeys too.
+DEV_CONSOLE_ORIGIN = "http://localhost:3199"
 
 
 class AuthSettings(ServiceSettings):
@@ -30,3 +32,10 @@ class AuthSettings(ServiceSettings):
     @property
     def dev_inbox_enabled(self) -> bool:
         return self.env != "prod" if self.dev_inbox is None else self.dev_inbox
+
+    @property
+    def passkey_origins(self) -> list[str]:
+        """Where a passkey ceremony may come from: ``webauthn_origins``, and in dev the dev console too."""
+        if self.env == "dev" and DEV_CONSOLE_ORIGIN not in self.webauthn_origins:
+            return [*self.webauthn_origins, DEV_CONSOLE_ORIGIN]
+        return list(self.webauthn_origins)

@@ -99,7 +99,13 @@ def _invalid_registration_token() -> AalaiError:
 
 
 class FailClosedKV:
-    """The KV that one-time codes live in. Not reaching it is 503: nothing is sent or accepted."""
+    """The KV that one-time codes live in. Not reaching it is 503: nothing is sent or accepted.
+
+    A subclass names the 503 of another store kept there (``store``, ``code``, ``message``).
+    """
+
+    store = "OTP store"
+    code, message = "otp_store_unavailable", "One-time codes cannot be handled right now"
 
     def __init__(self, kv: KV):
         self._kv = kv
@@ -108,9 +114,8 @@ class FailClosedKV:
         try:
             return getattr(self._kv, method)(*args)
         except Exception as e:
-            log.warning("OTP store unavailable (%s)", type(e).__name__)
-            raise ServiceUnavailable("otp_store_unavailable",
-                                     "One-time codes cannot be handled right now") from e
+            log.warning("%s unavailable (%s)", self.store, type(e).__name__)
+            raise ServiceUnavailable(self.code, self.message) from e
 
     def get(self, key: str) -> str | None:
         return self._call("get", key)

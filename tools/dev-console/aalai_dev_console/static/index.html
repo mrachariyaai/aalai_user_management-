@@ -229,6 +229,40 @@
         </div>
       </section>
 
+      <section data-title="Passkeys">
+        <p class="hint">Passkeys work only when this console is opened at localhost:3199 (not 127.0.0.1): their
+          domain, the RP ID, is localhost. The authentication service admits this console as a passkey origin in dev
+          only.</p>
+        <p class="banner" id="passkey-host" hidden>This page is not open at localhost. Open it at localhost:3199 to
+          use passkeys.</p>
+        <form method="post" autocomplete="off" id="passkey-login-form">
+          <h2>Sign in with a passkey</h2>
+          <p class="hint">POST /v1/auth/passkeys/login/options (gateway), the browser's passkey prompt, then POST
+            /v1/auth/passkeys/login/verify. Nobody is named first: the passkey says whose it is. The tokens are kept
+            in page memory, as after a sign-in with a code.</p>
+          <button>Sign in with a passkey</button>
+        </form>
+        <form method="post" autocomplete="off" id="passkey-register-form">
+          <h2>Register a passkey</h2>
+          <p class="hint">Signed in only. POST /v1/auth/passkeys/register/options, the browser's passkey prompt, then
+            POST /v1/auth/passkeys/register/verify.</p>
+          <label>Name (optional) <input name="name" maxlength="100"></label>
+          <button>Register a passkey</button>
+        </form>
+        <form method="post" autocomplete="off" data-call="myAuthenticators">
+          <h2>Your sign-in factors</h2>
+          <p class="hint">GET /v1/auth/authenticators: passkeys, TOTP and recovery codes left. Signed in only.</p>
+          <button>Get</button>
+        </form>
+        <form method="post" autocomplete="off" data-call="deletePasskey">
+          <h2>Remove a passkey</h2>
+          <p class="hint">DELETE /v1/auth/authenticators/{id}. Signed in only. The device keeps its copy; remove it
+            there too.</p>
+          <label>Authenticator ID <input name="id" required></label>
+          <button>Remove</button>
+        </form>
+      </section>
+
       <section data-title="My account" data-needs-sign-in>
         <p class="hint">Each call goes through the gateway with the signed-in person's access token.</p>
         <form method="post" autocomplete="off" data-call="myProfile">

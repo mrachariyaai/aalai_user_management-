@@ -1,0 +1,52 @@
+"""Completing a sign-in, whatever proved who the person is, and the guard of a person's own factors.
+
+Every sign-in method ends in ``signed_in``: the device is touched, the session started, the
+``login_events`` row and audit record written, a new device reported, and the tokens returned.
+"""
+from __future__ import annotations
+
+from fastapi import Request
+from fastapi.responses import JSONResponse
+
+from aalai_common.access import AccessClass, access
+from aalai_common.context import RequestContext
+from aalai_common.errors import Forbidden
+from aalai_common.tokens import Principal
+from aalai_common.uow import unit_of_work
+
+from .identity_client import DeviceInfo
+from .responses import token_response
+from .sessions import identity_kind, record_login, start_session, utc
+
+
+def direct_user(ctx: RequestContext = access(AccessClass.SELF)) -> RequestContext:
+    """Only the person: no agent or application, and nobody acting on their behalf."""
+    if ctx.principal.kind != "user" or ctx.principal.act is not None:
+        raise Forbidden("user_required", "Only a signed-in person may do this")
+    return ctx
+
+
+def signed_in(request: Request, ctx: RequestContext, *, identity_id: str, amr: list[str], method: str,
+              device: DeviceInfo | None, delivery: str, action: str, warn_new_device: bool,
+              extra: dict | None = None, status_code: int = 200) -> JSONResponse:
+    """A session for someone who has proved who they are by ``method``, on the device they are using."""
+    state = request.app.state
+    touched = state.identity.touch_device(identity_id, (device or DeviceInfo()).with_user_agent(ctx.user_agent))
+    now, kind = utc(state.clock), identity_kind(identity_id)
+    with unit_of_work(state.db, ctx) as uow:
+        session_id, refresh_token = start_session(
+            uow, identity_id=identity_id, device_id=touched["device_id"], amr=amr, client_id=None, ip=ctx.ip,
+            user_agent=ctx.user_agent, now=now, settings=state.settings)
+        ctx.principal = Principal(sub=identity_id, kind=kind, sid=session_id, amr=amr)  # the audited actor
+        record_login(uow, identity_id=identity_id, method=method, result="success", device_id=touched["device_id"],
+                     now=now)
+        uow.audit(action, resource_type="session", resource_id=session_id, details={"method": method})
+        if warn_new_device and touched["new"]:
+            uow.emit("security.detected", {"kind": "new_device_login", "severity": "low", "session_id": session_id})
+    extra = dict(extra or {})
+    if touched["new"]:
+        extra["device_token"] = touched["device_token"]  # shown once: identity keeps only its hash
+    access_token = state.issuer.access_token(sub=identity_id, kind=kind, sid=session_id, amr=amr)
+    return token_response(access_token=access_token, refresh_token=refresh_token, session_id=session_id,
+                          expires_in=state.settings.access_token_ttl_s, delivery=delivery,
+                          settings=state.settings, status_code=status_code, extra=extra)

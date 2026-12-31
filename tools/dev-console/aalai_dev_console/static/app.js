@@ -121,6 +121,8 @@ const CALLS = {
   revokeSession: (f) => mine("DELETE", `/v1/auth/sessions/${segment(f.id)}`),
   revokeOtherSessions: () => mine("POST", "/v1/auth/sessions:revoke-all", { except_current: true }),
   logout: () => ({ ...mine("POST", "/v1/auth/logout"), remember: () => signedOut() }),
+  myAuthenticators: () => mine("GET", "/v1/auth/authenticators"),
+  deletePasskey: (f) => mine("DELETE", `/v1/auth/authenticators/${segment(f.id)}`),
   raw: (f) => {
     let body = null;
     if (f.body.trim()) {
@@ -423,6 +425,93 @@ function setUpSignIn() {
   })));
 }
 
+// Passkeys: the browser's WebAuthn with the server's options. Binary fields travel as base64url both ways.
+
+const fromBase64url = (text) => {
+  const base64 = text.replace(/-/g, "+").replace(/_/g, "/");
+  return Uint8Array.from(atob(base64 + "=".repeat((4 - (base64.length % 4)) % 4)), (c) => c.charCodeAt(0));
+};
+const withBinaryIds = (descriptors) => (descriptors || []).map((d) => ({ ...d, id: fromBase64url(d.id) }));
+
+const creationOptions = (options) => ({
+  ...options, challenge: fromBase64url(options.challenge),
+  user: { ...options.user, id: fromBase64url(options.user.id) }, excludeCredentials: withBinaryIds(options.excludeCredentials),
+});
+const requestOptions = (options) => ({
+  ...options, challenge: fromBase64url(options.challenge), allowCredentials: withBinaryIds(options.allowCredentials),
+});
+
+// A new credential (create) or an assertion (get), as the JSON the server reads.
+function credentialJson(credential) {
+  const { response } = credential;
+  const json = {
+    id: credential.id, rawId: base64url(credential.rawId), type: credential.type,
+    authenticatorAttachment: credential.authenticatorAttachment || undefined,
+    clientExtensionResults: credential.getClientExtensionResults(),
+    response: { clientDataJSON: base64url(response.clientDataJSON) },
+  };
+  if (response.attestationObject) {
+    json.response.attestationObject = base64url(response.attestationObject);
+    json.response.transports = response.getTransports ? response.getTransports() : [];
+  } else {
+    json.response.authenticatorData = base64url(response.authenticatorData);
+    json.response.signature = base64url(response.signature);
+    if (response.userHandle) json.response.userHandle = base64url(response.userHandle);
+  }
+  return json;
+}
+
+function passkeysReachable() {
+  if (location.hostname !== "localhost") {
+    show("Not sent", "Passkeys work only with this console opened at localhost:3199: their domain is localhost");
+    return false;
+  }
+  if (!window.PublicKeyCredential) {
+    show("Not sent", "This browser does not offer passkeys (WebAuthn)");
+    return false;
+  }
+  return true;
+}
+
+async function registerPasskey(name) {
+  if (!passkeysReachable()) return;
+  const reply = await makeCall(mine("POST", "/v1/auth/passkeys/register/options"));
+  if (!reply || reply.status !== 200) return;
+  let credential;
+  try {
+    credential = await navigator.credentials.create({ publicKey: creationOptions(reply.body) });
+  } catch (error) {
+    show("No passkey made", String(error));
+    return;
+  }
+  const body = { credential: credentialJson(credential) };
+  if (name.trim()) body.name = name.trim();
+  await makeCall(mine("POST", "/v1/auth/passkeys/register/verify", body));
+}
+
+async function signInWithPasskey() {
+  if (!passkeysReachable()) return;
+  const reply = await makeCall(edge("/v1/auth/passkeys/login/options", null));
+  if (!reply || reply.status !== 200) return;
+  let assertion;
+  try {
+    assertion = await navigator.credentials.get({ publicKey: requestOptions(reply.body.options) });
+  } catch (error) {
+    show("No passkey used", String(error));
+    return;
+  }
+  const verified = await makeCall(edge("/v1/auth/passkeys/login/verify", {
+    challenge_id: reply.body.challenge_id, credential: credentialJson(assertion), device: consoleDevice(),
+  }));
+  if (verified && verified.status === 200) signedIn(verified.body);
+}
+
+function setUpPasskeys() {
+  $("passkey-host").hidden = location.hostname === "localhost";
+  onSubmit("passkey-login-form", () => signInWithPasskey());
+  onSubmit("passkey-register-form", (fields) => registerPasskey(fields.name.value));
+}
+
 function setUpExamples() {
   const examples = [["mobile", "+91 98765 43210"], ["mobile", "09876543210"], ["mobile", "0091-98765-43210"],
                     ["email", "User@Example.COM "]];
@@ -453,5 +542,6 @@ setUpForms();
 setUpExamples();
 setUpKeyProof();
 setUpSignIn();
+setUpPasskeys();
 $("check-health").addEventListener("click", checkHealth);
 setUpSelects().catch((error) => show("The console did not answer", String(error)));

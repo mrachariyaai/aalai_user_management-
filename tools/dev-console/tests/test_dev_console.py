@@ -97,6 +97,19 @@ def test_every_form_names_a_call_the_page_knows():
     assert forms <= calls
 
 
+def test_passkeys_tab_says_to_open_the_console_at_localhost():
+    static = REPO_ROOT / "tools" / "dev-console" / "aalai_dev_console" / "static"
+    page, script = (static / "index.html").read_text(), (static / "app.js").read_text()
+    section = page[page.index('<section data-title="Passkeys">'):]
+    section = section[:section.index("</section>")]
+    assert "localhost:3199" in section  # the RP ID is localhost: 127.0.0.1 cannot hold its passkeys
+    assert {"myAuthenticators", "deletePasskey"} <= set(re.findall(r'data-call="([A-Za-z]+)"', section))
+    for used in ("navigator.credentials.create", "navigator.credentials.get", "/v1/auth/passkeys/register/options",
+                 "/v1/auth/passkeys/register/verify", "/v1/auth/passkeys/login/options",
+                 "/v1/auth/passkeys/login/verify", 'location.hostname !== "localhost"'):
+        assert used in script, used
+
+
 def test_call_signs_a_service_token_as_the_chosen_caller(dev):
     upstream = Upstream()
     resp = call(console(dev, upstream), method="POST", path="/internal/v1/identifiers:lookup",

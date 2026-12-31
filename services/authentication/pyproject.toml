@@ -7,7 +7,7 @@ name = "aalai-authentication"
 version = "0.2.0"
 description = "AALAI authentication service: signing keys, sessions, access and refresh tokens (PF-02)"
 requires-python = ">=3.10"
-dependencies = ["aalai-common"]
+dependencies = ["aalai-common", "webauthn>=3.1"]
 
 [tool.setuptools.packages.find]
 include = ["aalai_authentication*"]

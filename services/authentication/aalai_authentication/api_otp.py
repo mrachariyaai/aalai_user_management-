@@ -16,13 +16,13 @@ from aalai_common.access import AccessClass, access
 from aalai_common.context import RequestContext
 from aalai_common.errors import Forbidden, ValidationFailed
 from aalai_common.ids import is_valid_id
-from aalai_common.tokens import Principal
 from aalai_common.uow import unit_of_work
 
 from .identity_client import DeviceInfo
+from .logins import direct_user, signed_in
 from .otp import RESEND_AFTER_S, InvalidOtp, OtpClaim, OtpLocked, normalize_destination
-from .responses import NO_STORE, token_response
-from .sessions import identity_kind, record_login, start_session, utc
+from .responses import NO_STORE
+from .sessions import record_login, utc
 
 router = APIRouter()
 dev_inbox_router = APIRouter()  # mounted only with the dev inbox sender, which never runs in prod
@@ -60,13 +60,6 @@ class InboxBody(BaseModel):  # in the body, not a query string: query strings re
     destination: str
 
 
-def _direct_user(ctx: RequestContext = access(AccessClass.SELF)) -> RequestContext:
-    """Only the person: no agent or application, and nobody acting on their behalf."""
-    if ctx.principal.kind != "user" or ctx.principal.act is not None:
-        raise Forbidden("user_required", "Only a signed-in person may do this")
-    return ctx
-
-
 def _verified(request: Request, ctx: RequestContext, otp_id: str, code: str, purpose: str, *,
               sign_in: bool) -> OtpClaim:
     """Use the code; a refused one is audited, and recorded as a failed sign-in when signing in."""
@@ -85,32 +78,6 @@ def _verified(request: Request, ctx: RequestContext, otp_id: str, code: str, pur
             if refused.alarm:
                 uow.emit("security.detected", {"kind": "otp_lockout", "severity": "medium"})
         raise
-
-
-def _signed_in(request: Request, ctx: RequestContext, *, identity_id: str, amr: list[str],
-               device: DeviceInfo | None, delivery: str, action: str, warn_new_device: bool,
-               extra: dict | None = None, status_code: int = 200) -> JSONResponse:
-    """A session for someone who has proved who they are, on the device they are using."""
-    state = request.app.state
-    touched = state.identity.touch_device(identity_id, (device or DeviceInfo()).with_user_agent(ctx.user_agent))
-    now, kind = utc(state.clock), identity_kind(identity_id)
-    with unit_of_work(state.db, ctx) as uow:
-        session_id, refresh_token = start_session(
-            uow, identity_id=identity_id, device_id=touched["device_id"], amr=amr, client_id=None, ip=ctx.ip,
-            user_agent=ctx.user_agent, now=now, settings=state.settings)
-        ctx.principal = Principal(sub=identity_id, kind=kind, sid=session_id, amr=amr)  # the audited actor
-        record_login(uow, identity_id=identity_id, method=METHOD, result="success", device_id=touched["device_id"],
-                     now=now)
-        uow.audit(action, resource_type="session", resource_id=session_id, details={"method": METHOD})
-        if warn_new_device and touched["new"]:
-            uow.emit("security.detected", {"kind": "new_device_login", "severity": "low", "session_id": session_id})
-    extra = dict(extra or {})
-    if touched["new"]:
-        extra["device_token"] = touched["device_token"]  # shown once: identity keeps only its hash
-    access_token = state.issuer.access_token(sub=identity_id, kind=kind, sid=session_id, amr=amr)
-    return token_response(access_token=access_token, refresh_token=refresh_token, session_id=session_id,
-                          expires_in=state.settings.access_token_ttl_s, delivery=delivery,
-                          settings=state.settings, status_code=status_code, extra=extra)
 
 
 @router.post("/v1/auth/otp/send", status_code=202)
@@ -145,8 +112,8 @@ def verify_otp(body: VerifyBody, request: Request, ctx: RequestContext = access(
                       reason="account_unavailable", details={"method": METHOD})
         raise Forbidden("account_unavailable", "This account cannot sign in")
     # The second-factor step (Plan 2 Task 10) goes here: an identity with one answers before any session.
-    return _signed_in(request, ctx, identity_id=held["identity_id"], amr=OTP_AMR, device=body.device,
-                      delivery=body.refresh_delivery, action="auth.login.succeeded", warn_new_device=True)
+    return signed_in(request, ctx, identity_id=held["identity_id"], amr=OTP_AMR, method=METHOD, device=body.device,
+                     delivery=body.refresh_delivery, action="auth.login.succeeded", warn_new_device=True)
 
 
 @router.post("/v1/users/register", status_code=201)
@@ -158,13 +125,13 @@ def register(body: RegisterBody, request: Request, ctx: RequestContext = access(
     claim = state.registration_tokens.redeem(body.registration_token)
     # A taken identifier (registered meanwhile) is identity's 409 identifier_taken; the token stays spent.
     created = state.identity.create_identity("user", {"type": claim.channel, "value": claim.destination})
-    return _signed_in(request, ctx, identity_id=created["id"], amr=OTP_AMR, device=body.device,
-                      delivery=body.refresh_delivery, action="auth.user.registered", warn_new_device=False,
-                      extra={"aalai_id": created["id"], "did": created["did"]}, status_code=201)
+    return signed_in(request, ctx, identity_id=created["id"], amr=OTP_AMR, method=METHOD, device=body.device,
+                     delivery=body.refresh_delivery, action="auth.user.registered", warn_new_device=False,
+                     extra={"aalai_id": created["id"], "did": created["did"]}, status_code=201)
 
 
 @router.post("/v1/auth/identifiers", status_code=201)
-def add_identifier(body: AddIdentifierBody, request: Request, ctx: RequestContext = Depends(_direct_user)):
+def add_identifier(body: AddIdentifierBody, request: Request, ctx: RequestContext = Depends(direct_user)):
     """Add the mobile number or email address a code sent for ``add_identifier`` proves."""
     state = request.app.state
     claim = _verified(request, ctx, body.otp_id, body.code, "add_identifier", sign_in=False)
