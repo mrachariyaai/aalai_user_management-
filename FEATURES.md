@@ -1,6 +1,6 @@
 # AALAI Platform: Feature List
 
-Platform version: **0.3.0-alpha.4** (history in [CHANGELOG.md](CHANGELOG.md))
+Platform version: **0.3.0-alpha.5** (history in [CHANGELOG.md](CHANGELOG.md))
 
 ## Versioning
 
@@ -23,10 +23,10 @@ Platform version: **0.3.0-alpha.4** (history in [CHANGELOG.md](CHANGELOG.md))
 | `aalai-gateway` | API gateway (the only public entry point) | 0.2.1 | Active | 0.1.0 |
 | `aalai-identity` | PF-01 Identity | 0.8.0 | Core done (Plan 2) | 0.2.0-alpha.1 |
 | `aalai-authentication` | PF-02 Authentication | 0.8.0 | Core done (Plan 2) | 0.2.0-alpha.7 |
-| `aalai-user-profile` | PF-03 User Profile | 0.4.0 | In progress (Plan 4a) | 0.3.0-alpha.1 |
+| `aalai-user-profile` | PF-03 User Profile | 0.5.0 | In progress (Plan 4a) | 0.3.0-alpha.1 |
 | `aalai-events` | PF-11 Events | 0.1.0 | Core done | 0.1.0 |
 | `aalai-audit` | PF-12 Audit | 0.2.0 | Core done | 0.1.0 |
-| `aalai-dev-console` | Dev console (testing UI, dev only) | 0.16.0 | Active, grows each task | 0.2.0-alpha.4 |
+| `aalai-dev-console` | Dev console (testing UI, dev only) | 0.17.0 | Active, grows each task | 0.2.0-alpha.4 |
 
 Planned components:
 
@@ -139,6 +139,7 @@ The tag in brackets is the version that added the feature: `[component version �
 - `[0.14.0 · 0.3.0-alpha.2]` The "User profile" tab edits your account and preferences, and the raw request form can send PATCH. "What's built" checks your account and a preferences edit.
 - `[0.15.0 · 0.3.0-alpha.3]` A "Vault sections" tab records a section version, acting as data-vault.
 - `[0.16.0 · 0.3.0-alpha.4]` A "Dependents" tab adds, lists and edits a guardian's minors. The guardian needs a verified mobile.
+- `[0.17.0 · 0.3.0-alpha.5]` The Dependents tab invites, accepts, lists and ends family delegates. "What's built" makes an invite and cancels it, without showing its code.
 
 ### PF-02 Authentication (`aalai-authentication`)
 
@@ -207,6 +208,12 @@ The tag in brackets is the version that added the feature: `[component version �
   - A guardian can have up to 10 dependents.
   - If identity is down, nothing is written.
   - `dependent.linked` carries IDs only.
+- `[0.5.0 · 0.3.0-alpha.5]` Family delegates: an adult invites a delegate (`POST /v1/users/me/delegations`), who accepts with the code (`POST /v1/users/me/delegations:accept`). Both list the link (`GET /v1/users/me/delegations`), and either ends it (`DELETE /v1/users/me/delegations/{id}`).
+  - The code is shown once, works once and expires after 72 hours. Only its hash is stored.
+  - An unknown, used, cancelled or expired code gets the same 404.
+  - Up to 10 delegates and 10 open invites per adult. A refused accept leaves the invite usable.
+  - The adult revokes, or the delegate resigns. `dependent.unlinked` carries IDs and the reason only.
+  - A delegation records no scopes yet: authorization (Plan 3) enforces delegate scopes.
 
 ### PF-11 Events (`aalai-events`)
 

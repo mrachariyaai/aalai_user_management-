@@ -5,6 +5,20 @@ All notable changes to the AALAI platform. The format follows
 [Semantic Versioning](https://semver.org/spec/v2.0.0.html). [FEATURES.md](FEATURES.md)
 lists what each component does and its current version.
 
+## [0.3.0-alpha.5] - 2027-01-01
+
+Plan 4a, Task 5: family delegates.
+
+### Added
+- **aalai-user-profile 0.5.0:** an adult invites a family delegate (`POST /v1/users/me/delegations`), who accepts with the invite code (`POST /v1/users/me/delegations:accept`). Both see the link (`GET /v1/users/me/delegations`), and either one ends it (`DELETE /v1/users/me/delegations/{id}`).
+  - An invite code is shown once, works once and expires after 72 hours. Only its SHA-256 hash is stored. It never appears in a list, an event, an audit record, a log or an error.
+  - An unknown, used, cancelled or expired code gets the same 404.
+  - An adult can have up to 10 family delegates and 10 open invites. Accepting your own code, a second link to the same person, or a full list is refused, and the invite stays usable.
+  - The adult revokes a delegate, or the delegate resigns. `dependent.linked` and `dependent.unlinked` carry IDs, the link type and the reason only.
+  - A delegation records no scopes yet. Delegate scopes are enforced by authorization (Plan 3).
+  - Two people who accept each other's invites at the same moment both succeed: the limit lock no longer blocks a foreign-key check.
+- **aalai-dev-console 0.17.0:** the Dependents tab invites, accepts, lists and ends family delegates. "What's built" makes an invite and cancels it, without showing its code.
+
 ## [0.3.0-alpha.4] - 2027-01-01
 
 Plan 4a, Task 4: guardians add minors.
@@ -336,6 +350,7 @@ This is the Plan 1 foundation: the service framework, the API gateway, and the e
   - internal APIs are blocked, and headers that clients could spoof are stripped.
 - Tooling: a local runner (`scripts/dev.sh`), cross-service end-to-end tests and CI.
 
+[0.3.0-alpha.5]: https://github.com/mrachariyaai/aalai_user_management-/compare/v0.3.0-alpha.4...v0.3.0-alpha.5
 [0.3.0-alpha.4]: https://github.com/mrachariyaai/aalai_user_management-/compare/v0.3.0-alpha.3...v0.3.0-alpha.4
 [0.3.0-alpha.3]: https://github.com/mrachariyaai/aalai_user_management-/compare/v0.3.0-alpha.2...v0.3.0-alpha.3
 [0.3.0-alpha.2]: https://github.com/mrachariyaai/aalai_user_management-/compare/v0.3.0-alpha.1...v0.3.0-alpha.2
