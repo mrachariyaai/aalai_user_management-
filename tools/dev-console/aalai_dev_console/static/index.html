@@ -521,6 +521,15 @@
         </form>
       </section>
 
+      <section data-title="User profile" data-needs-sign-in>
+        <p class="hint">Each call goes through the gateway with the signed-in person's access token.</p>
+        <form method="post" autocomplete="off" data-call="myAccount">
+          <h2>My account</h2>
+          <p class="hint">GET /v1/users/me (created with the defaults on first read)</p>
+          <button>Get</button>
+        </form>
+      </section>
+
       <section data-title="OIDC">
         <p class="hint">Plays a third-party application signing a person in with AALAI (authorization code with
           PKCE), and an agent getting a token for itself (client credentials). AALAI's own apps sign in on the Sign

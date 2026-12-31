@@ -103,6 +103,7 @@ const CALLS = {
   }),
   verifyAudit: () => ({ target: "audit", method: "GET", path: "/internal/v1/audit/verify" }),
   myProfile: () => mine("GET", "/v1/identity/me"),
+  myAccount: () => mine("GET", "/v1/users/me"),
   removeIdentifier: (f) => mine("DELETE", `/v1/auth/identifiers/${segment(f.id)}`),
   myDevices: () => mine("GET", "/v1/identity/me/devices"),
   removeDevice: (f) => mine("DELETE", `/v1/identity/me/devices/${segment(f.id)}`),

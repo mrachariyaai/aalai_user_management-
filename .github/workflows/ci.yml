@@ -34,7 +34,7 @@ jobs:
         run: |
           python -m venv .venv
           .venv/bin/pip install -r requirements-dev.txt
-          .venv/bin/pip install -e shared/python/aalai_common -e services/events -e services/audit -e services/identity -e services/authentication -e gateway -e tools/dev-console
+          .venv/bin/pip install -e shared/python/aalai_common -e services/events -e services/audit -e services/identity -e services/authentication -e services/user-profile -e gateway -e tools/dev-console
 
       - name: Unit and service tests
         env:

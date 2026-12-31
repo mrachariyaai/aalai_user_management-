@@ -120,6 +120,16 @@ def test_my_account_tab_removes_identifiers_through_authentication():
         assert "/v1/identity/me/identifiers" not in gone
 
 
+def test_user_profile_tab_reads_the_account_through_the_gateway():
+    static = REPO_ROOT / "tools" / "dev-console" / "aalai_dev_console" / "static"
+    page, script = (static / "index.html").read_text(), (static / "app.js").read_text()
+    section = page[page.index('<section data-title="User profile" data-needs-sign-in>'):]
+    section = section[:section.index("</section>")]
+    assert set(re.findall(r'data-call="([A-Za-z]+)"', section)) == {"myAccount"}
+    assert 'myAccount: () => mine("GET", "/v1/users/me")' in script
+    assert "GET /v1/users/me" in section
+
+
 def test_mfa_tab_enrols_totp_and_sign_in_answers_the_mfa_step():
     static = REPO_ROOT / "tools" / "dev-console" / "aalai_dev_console" / "static"
     page, script = (static / "index.html").read_text(), (static / "app.js").read_text()

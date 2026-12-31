@@ -9,13 +9,14 @@ from aalai_common.db import Database
 MIGRATE_ALL = str(REPO_ROOT / "scripts" / "migrate_all.py")
 
 
-def test_services_conf_lists_events_audit_identity_authentication_gateway_in_start_order():
+def test_services_conf_lists_events_audit_identity_authentication_user_profile_gateway_in_start_order():
     lines = [l for l in (REPO_ROOT / "scripts" / "services.conf").read_text().splitlines()
              if l.strip() and not l.lstrip().startswith("#")]
     entries = [tuple(l.split("|")) for l in lines]
     assert entries == [("events", "8111", "aalai_events.main"), ("audit", "8112", "aalai_audit.main"),
                        ("identity", "8101", "aalai_identity.main"),
                        ("authentication", "8102", "aalai_authentication.main"),
+                       ("user-profile", "8103", "aalai_user_profile.main"),
                        ("gateway", "8100", "aalai_gateway.main")]
 
 
@@ -37,9 +38,11 @@ def test_migrate_all_creates_and_migrates_each_service_database(pg):
         assert run.returncode == 0, run.stderr
     assert "aalaipf_events_test_unit" in run.stdout and "aalaipf_audit_test_unit" in run.stdout
     assert "aalaipf_identity_test_unit" in run.stdout and "aalaipf_authentication_test_unit" in run.stdout
+    assert "aalaipf_user_profile_test_unit" in run.stdout
     assert "gateway" not in run.stdout  # no database
     for db, table in [("aalaipf_events_test_unit", "deliveries"), ("aalaipf_audit_test_unit", "audit_events"),
-                      ("aalaipf_identity_test_unit", "identities"), ("aalaipf_authentication_test_unit", "sessions")]:
+                      ("aalaipf_identity_test_unit", "identities"), ("aalaipf_authentication_test_unit", "sessions"),
+                      ("aalaipf_user_profile_test_unit", "users")]:
         d = Database(template.format(db=db.removesuffix("_unit")))
         with d.transaction() as c:
             assert c.execute(text("select to_regclass(:t) is not null"), {"t": table}).scalar()
