@@ -23,6 +23,39 @@
 
   <main>
     <div id="forms">
+      <section data-title="What's built">
+        <div class="panel">
+          <h2>What's built</h2>
+          <p><strong id="built-summary">Loading...</strong></p>
+          <button type="button" id="run-checks">Run all checks</button>
+          <p class="hint">Live checks through the gateway, each run with a new test person
+            (check-...@example.test). The services are probed together, so their time is that of the whole probe.</p>
+          <table id="check-results" class="wide"></table>
+        </div>
+        <div class="panel">
+          <h2>Try these yourself</h2>
+          <ul>
+            <li>Passkeys (they need a real authenticator): the Passkeys tab.</li>
+            <li>TOTP with a phone app: the MFA tab.</li>
+            <li>Approving a QR login as the phone: the QR login tab.</li>
+            <li>Account recovery: the Recovery tab.</li>
+            <li>The OIDC code flow and client credentials: the OIDC tab.</li>
+          </ul>
+        </div>
+        <div class="panel">
+          <h2>Components</h2>
+          <table id="built-components" class="wide"></table>
+          <h2>Planned components</h2>
+          <table id="built-planned" class="wide planned"></table>
+        </div>
+        <div class="panel">
+          <h2>Delivered features</h2>
+          <p class="hint">From FEATURES.md. The labels are the component version and the platform version that added
+            each feature.</p>
+          <div id="built-features"></div>
+        </div>
+      </section>
+
       <section data-title="Services">
         <button type="button" id="check-health">Check health and versions</button>
         <p id="versions"></p>
@@ -564,5 +597,6 @@
 
   <script src="/static/app.js"></script>
   <script src="/static/oidc.js"></script>
+  <script src="/static/status.js"></script>
 </body>
 </html>

@@ -75,12 +75,12 @@ def test_page_is_branded_and_uses_no_external_assets(dev):
     client = console(dev)
     page = client.get("/")
     assert page.status_code == 200 and "AALAI Dev Console" in page.text
-    for asset in ("/static/app.js", "/static/oidc.js", "/static/style.css"):
+    for asset in ("/static/app.js", "/static/oidc.js", "/static/status.js", "/static/style.css"):
         assert client.get(asset).status_code == 200
     assert client.get("/healthz").json() == {"status": "ok"}
     static = REPO_ROOT / "tools" / "dev-console" / "aalai_dev_console" / "static"
     files = [f for f in static.iterdir() if f.is_file()]
-    assert len(files) == 4
+    assert len(files) == 5
     for f in files:
         text = f.read_text()
         assert "http://" not in text and "https://" not in text, f.name

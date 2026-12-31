@@ -18,3 +18,4 @@ class DevConsoleSettings(BaseSettings):
     keys_dir: Path = REPO_ROOT / "var" / "keys"
     services_file: Path = REPO_ROOT / "shared" / "security" / "services.json"
     gateway_url: str = "http://127.0.0.1:8100"
+    features_file: Path = REPO_ROOT / "FEATURES.md"

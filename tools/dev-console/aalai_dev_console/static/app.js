@@ -165,22 +165,26 @@ async function fetchJson(url, options) {
 // Sends one call through the console; the service's answer ({status, body}), or null if there was none.
 // ``edge`` calls (signing in) and ``bearer`` calls always go to the gateway. ``bearer: true`` sends the signed-in
 // person's own token; a string sends that token (an application's, from the OIDC tab). ``form`` is sent
-// form-encoded instead of a JSON body, as the OAuth token endpoint takes it.
+// form-encoded instead of a JSON body, as the OAuth token endpoint takes it. ``quiet`` (the live checks) goes to the
+// request's own target as its own ``caller``, whatever the selects say, and is neither shown nor kept in the history:
+// its reply ({status, body, elapsed_ms}) is returned to the caller alone, also when the console did not forward it.
 async function makeCall(request) {
   const bearer = request.bearer === true ? person.accessToken : request.bearer;
   if (request.bearer && !bearer) {
     show("Not sent", "Sign in first (the Sign in tab)");
     return null;
   }
-  const target = (request.edge || request.bearer) ? "gateway" : ($("target").value || request.target);
+  const chosen = request.quiet ? "" : $("target").value;
+  const target = (request.edge || request.bearer) ? "gateway" : (chosen || request.target);
   // The gateway is the public edge: no service token ever goes through it.
-  const actAs = target === "gateway" ? NO_TOKEN : $("act-as").value;
+  const actAs = target === "gateway" ? NO_TOKEN : (request.quiet ? request.caller : $("act-as").value);
   const call = { target, method: request.method, path: request.path, body: request.body ?? null,
                  as: actAs || null };
   if (request.form) call.form = request.form;
   if (bearer) call.bearer = bearer;
   const entry = { method: call.method, target, path: call.path, status: "failed", summary: "", body: null };
   let reply = null;
+  let unforwarded = { status: null, body: null }; // for a quiet call that no service answered
   try {
     const { resp, data } = await fetchJson("/api/call", {
       method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(call),
@@ -196,9 +200,10 @@ async function makeCall(request) {
           + " sign in again to add a first factor";
       }
       entry.body = data.body;
-      reply = { status: data.status, body: data.body };
+      reply = { status: data.status, body: data.body, elapsed_ms: data.elapsed_ms };
       if (data.status < 300 && request.remember) request.remember(data.body);
     } else {
+      unforwarded = { status: resp.status, body: data };
       entry.status = resp.status;
       entry.summary = `${resp.status} from the console: the call was not answered by ${target}`;
       entry.body = data;
@@ -207,6 +212,7 @@ async function makeCall(request) {
     entry.summary = "The console did not answer";
     entry.body = String(error);
   }
+  if (request.quiet) return reply || unforwarded;
   show(entry.summary, entry.body);
   callHistory.unshift(entry);
   callHistory.length = Math.min(callHistory.length, HISTORY_LIMIT);

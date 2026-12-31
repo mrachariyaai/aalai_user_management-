@@ -21,7 +21,7 @@ from pydantic import BaseModel, Field
 from aalai_common.config import REPO_ROOT, ServiceDirectory
 from aalai_common.errors import AalaiError, Forbidden, ValidationFailed, error_response, install_error_handlers
 
-from . import __version__
+from . import __version__, features
 from .proxy import GATEWAY, check_path, send, service_token
 from .settings import DevConsoleSettings
 
@@ -123,6 +123,13 @@ def build_app(settings: DevConsoleSettings, *, transport: httpx.BaseTransport | 
     @app.get("/api/version")
     def version():
         return {"platform": (REPO_ROOT / "VERSION").read_text().strip(), "console": __version__}
+
+    @app.get("/api/features")
+    def built_features():
+        try:
+            return features.parse(settings.features_file.read_text(encoding="utf-8"))
+        except (OSError, UnicodeDecodeError):
+            raise AalaiError("features_unavailable", "FEATURES.md cannot be read", status=503) from None
 
     @app.get("/api/services")
     def services():
