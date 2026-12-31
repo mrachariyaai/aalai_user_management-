@@ -71,6 +71,13 @@ class IdentifierVault:
             raise Conflict("identifier_taken", "This identifier belongs to another identity")
         return held["id"], False
 
+    def verified(self, conn: Connection, identity_id: str) -> list[RowMapping]:
+        """``type`` and ``verified_at`` of the identity's identifiers, oldest first; no values."""
+        return conn.execute(text(
+            "select type, verified_at from identity_credentials"
+            " where identity_id = :identity_id order by created_at, id"),
+            {"identity_id": identity_id}).mappings().all()
+
     def masked(self, conn: Connection, identity_id: str) -> list[dict]:
         """The identity's identifiers, oldest first, with their values masked."""
         rows = conn.execute(text(

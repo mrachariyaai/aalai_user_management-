@@ -1,5 +1,6 @@
 """Shared fixtures for the identity service tests."""
 import json
+import time
 
 import pytest
 from fastapi.testclient import TestClient
@@ -15,6 +16,15 @@ from aalai_identity.settings import IdentitySettings
 SERVICES = ["identity", "audit", "events", "probe", "authorization", "authentication", "business-profile"]
 
 
+class Clock:
+    """The app's clock: real time until a test sets ``now``."""
+
+    now: float | None = None
+
+    def __call__(self) -> float:
+        return time.time() if self.now is None else self.now
+
+
 @pytest.fixture
 def env(pg, tmp_path):
     keys = tmp_path / "keys"
@@ -28,7 +38,8 @@ def env(pg, tmp_path):
                                 public_base_url="https://id.aalai.test")
     issuer = TestIssuer()
     kv = MemoryKV()
-    app = build_app(settings, kv=kv, verifier=issuer.verifier(kv))
+    clock = Clock()
+    app = build_app(settings, kv=kv, verifier=issuer.verifier(kv), clock=clock)
     client = TestClient(app, raise_server_exceptions=False)
 
     def service_auth(caller: str) -> dict:
@@ -43,5 +54,5 @@ def env(pg, tmp_path):
         assert resp.status_code == 201, resp.text
         return resp.json()
 
-    return {"app": app, "db": app.state.db, "keys": keys, "settings": settings, "client": client,
+    return {"app": app, "db": app.state.db, "keys": keys, "settings": settings, "client": client, "clock": clock,
             "service_auth": service_auth, "user_auth": user_auth, "create": create}

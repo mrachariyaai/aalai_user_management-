@@ -16,6 +16,7 @@ from aalai_common.keys import create_file_once
 DID_CONTEXT = "https://www.w3.org/ns/did/v1"
 JWS_CONTEXT = "https://w3id.org/security/suites/jws-2020/v1"
 COORDINATE_BYTES = 32
+MAX_TOKEN_LENGTH = 8192  # far above anything the platform signs
 
 
 def platform_did_for(id_domain: str) -> str:
@@ -57,6 +58,23 @@ class PlatformDid:
 
     def sign(self, payload: dict, typ: str) -> str:
         return jwt.encode(payload, self._key, algorithm="ES256", headers={"typ": typ, "kid": self.key_id})
+
+    def verify(self, token: str, typ: str) -> dict:
+        """The payload of a ``typ`` token signed by this DID; ``ValueError`` otherwise.
+
+        Only the signature, algorithm, type, key id and issuer: times are the caller's to check.
+        """
+        if len(token) > MAX_TOKEN_LENGTH:
+            raise ValueError("token is too long")
+        try:
+            header = jwt.get_unverified_header(token)
+            if (header.get("alg"), header.get("typ"), header.get("kid")) != ("ES256", typ, self.key_id):
+                raise ValueError("not a token of this type signed by this key")
+            return jwt.decode(token, self._key.public_key(), algorithms=["ES256"], issuer=self.did,
+                              options={"require": ["iss", "sub", "exp"], "verify_exp": False,
+                                       "verify_nbf": False, "verify_iat": False})
+        except (jwt.PyJWTError, RecursionError):  # a deeply nested header overflows the parser
+            raise ValueError("token rejected") from None
 
 
 def _coordinate(value) -> int:

@@ -66,6 +66,14 @@ const CALLS = {
     target: "identity", method: "POST", path: "/internal/v1/pseudonyms:compute",
     body: { identity_ids: f.ids.split(/[\s,]+/).filter(Boolean) },
   }),
+  verifyCredential: (f) => ({
+    target: "gateway", method: "POST", path: "/v1/identity/credentials:verify",
+    body: { credential: f.credential.trim() },
+  }),
+  verifyCard: (f) => ({
+    target: "gateway", method: "POST", path: "/v1/identity/card:verify",
+    body: { payload: f.payload.trim() },
+  }),
   verifyAudit: () => ({ target: "audit", method: "GET", path: "/internal/v1/audit/verify" }),
   raw: (f) => {
     let body = null;

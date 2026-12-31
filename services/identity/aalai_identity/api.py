@@ -1,26 +1,64 @@
-"""Public DID documents and a person's own identity."""
+"""Public DID documents, a person's own identity, and checking credentials and cards."""
 from __future__ import annotations
 
+from datetime import datetime, timezone
 from typing import Any
 
 from fastapi import APIRouter, Request
 from pydantic import BaseModel
+from sqlalchemy.engine import RowMapping
 
 from aalai_common.access import AccessClass, access
 from aalai_common.context import RequestContext
 from aalai_common.errors import AalaiError, NotFound
 from aalai_common.uow import unit_of_work
 
+from .card import issue_card, verify_card
 from .devices import active_devices, revoke_device
 from .did import DID_CONTEXT, identity_did, public_p256_jwk, verification_method
 from .identifiers import remove_credential
 from .repo import get_identity, get_identity_by_did, pseudonym, set_encryption_key
+from .vc import TokenRejected, issue_vc, iso_utc, verify_vc
+
+CONTACT_VC = "AalaiVerifiedContact"
+CONTACT_TYPES = ("email", "mobile")  # the order "verified" lists them in
 
 router = APIRouter()
 
 
 class EncryptionKeyBody(BaseModel):
     jwk: Any  # validated by public_p256_jwk, so every bad key answers invalid_key
+
+
+class CredentialBody(BaseModel):
+    credential: str
+
+
+class CardBody(BaseModel):
+    payload: str
+
+
+def _now(request: Request) -> datetime:
+    return datetime.fromtimestamp(request.app.state.clock(), timezone.utc)
+
+
+def _me_with_contacts(request: Request, identity_id: str) -> tuple[RowMapping, list[RowMapping]]:
+    with request.app.state.db.transaction() as conn:
+        row = get_identity(conn, identity_id)
+        if row is None:
+            raise NotFound()
+        return row, request.app.state.identifiers.verified(conn, identity_id)
+
+
+def _active_subject(request: Request, did: str) -> RowMapping:
+    """The identity a signed token is about, if it may still be relied on."""
+    with request.app.state.db.transaction() as conn:
+        row = get_identity_by_did(conn, did)
+    if row is None:
+        raise TokenRejected("invalid")
+    if row["status"] != "active":
+        raise TokenRejected("identity_inactive")
+    return row
 
 
 @router.get("/.well-known/did.json")
@@ -86,3 +124,51 @@ def put_encryption_key(body: EncryptionKeyBody, request: Request,
         uow.audit("identity.encryption_key.set",
                   subject_pseudonym=pseudonym(uow.conn, ctx.principal.sub))
     return {"jwk": jwk}
+
+
+@router.get("/v1/identity/me/credentials")
+def my_credentials(request: Request, ctx: RequestContext = access(AccessClass.SELF)):
+    """Credentials are signed afresh on each call; none is stored."""
+    row, contacts = _me_with_contacts(request, ctx.principal.sub)
+    state, now = request.app.state, _now(request)
+    return {"credentials": [
+        issue_vc(state.platform_did, row["did"], CONTACT_VC,
+                 {"contactType": c["type"], "verifiedAt": iso_utc(c["verified_at"])}, now=now)
+        for c in contacts]}
+
+
+@router.post("/v1/identity/credentials:verify")
+def verify_credential(body: CredentialBody, request: Request,
+                      ctx: RequestContext = access(AccessClass.PUBLIC)):
+    result = dict.fromkeys(("type", "subject", "issuer", "expires_at", "reason"))
+    try:
+        payload = verify_vc(request.app.state.platform_did, body.credential, _now(request))
+        _active_subject(request, payload["sub"])
+    except TokenRejected as e:
+        return {"valid": False, **result, "reason": e.reason}
+    return {"valid": True, **result, "type": payload["vc"]["type"][-1], "subject": payload["sub"],
+            "issuer": payload["iss"], "expires_at": iso_utc(payload["exp"])}
+
+
+@router.get("/v1/identity/me/card")
+def my_card(request: Request, ctx: RequestContext = access(AccessClass.SELF)):
+    row, contacts = _me_with_contacts(request, ctx.principal.sub)
+    state, now = request.app.state, _now(request)
+    held = {c["type"] for c in contacts}
+    verified = [t for t in CONTACT_TYPES if t in held]
+    payload = issue_card(state.platform_did, row["did"], row["id"], verified, now)
+    return {"aalai_id": row["id"], "did": row["did"], "kind": row["kind"], "verified": verified,
+            "issued_at": iso_utc(now), "qr_payload": payload,
+            "nfc_uri": f"{state.settings.public_base_url}/v1/identity/card:verify?t={payload}"}
+
+
+@router.post("/v1/identity/card:verify")
+def verify_card_payload(body: CardBody, request: Request, ctx: RequestContext = access(AccessClass.PUBLIC)):
+    try:
+        payload = verify_card(request.app.state.platform_did, body.payload, _now(request))
+        row = _active_subject(request, payload["sub"])
+    except TokenRejected as e:
+        # The contract names three reasons; a card from the future is just not a valid one.
+        return {"valid": False, "reason": "invalid" if e.reason == "not_yet_valid" else e.reason}
+    return {"valid": True, "aalai_id": row["id"], "did": row["did"], "kind": row["kind"],
+            "verified": payload["verified"], "expires_at": iso_utc(payload["exp"])}
