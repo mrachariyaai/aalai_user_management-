@@ -11,6 +11,7 @@ from aalai_common.context import RequestContext
 from aalai_common.errors import AalaiError, NotFound
 from aalai_common.uow import unit_of_work
 
+from .devices import active_devices, revoke_device
 from .did import DID_CONTEXT, identity_did, public_p256_jwk, verification_method
 from .identifiers import remove_credential
 from .repo import get_identity, get_identity_by_did, pseudonym, set_encryption_key
@@ -56,6 +57,22 @@ def remove_identifier(credential_id: str, request: Request, ctx: RequestContext 
     with unit_of_work(request.app.state.db, ctx) as uow:
         type = remove_credential(uow.conn, ctx.principal.sub, credential_id)
         uow.audit("identity.identifier.removed", details={"type": type},
+                  subject_pseudonym=pseudonym(uow.conn, ctx.principal.sub))
+
+
+@router.get("/v1/identity/me/devices")
+def my_devices(request: Request, ctx: RequestContext = access(AccessClass.SELF)):
+    with request.app.state.db.transaction() as conn:
+        return active_devices(conn, ctx.principal.sub)
+
+
+@router.delete("/v1/identity/me/devices/{device_id}", status_code=204)
+def remove_device(device_id: str, request: Request, ctx: RequestContext = access(AccessClass.SELF)):
+    with unit_of_work(request.app.state.db, ctx) as uow:
+        if not revoke_device(uow.conn, ctx.principal.sub, device_id):
+            raise NotFound()
+        uow.emit("device.revoked", {"identity_id": ctx.principal.sub, "device_id": device_id})
+        uow.audit("identity.device.revoked", resource_type="device", resource_id=device_id,
                   subject_pseudonym=pseudonym(uow.conn, ctx.principal.sub))
 
 

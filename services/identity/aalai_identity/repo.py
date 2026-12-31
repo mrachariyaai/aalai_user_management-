@@ -1,4 +1,4 @@
-"""Storage for identities and their pseudonym secrets."""
+"""Storage for identities, their pseudonym secrets and their links to other systems."""
 from __future__ import annotations
 
 import hashlib
@@ -60,3 +60,18 @@ def pseudonyms(conn: Connection, identity_ids: list[str]) -> dict[str, str | Non
 
 def pseudonym(conn: Connection, identity_id: str) -> str | None:
     return pseudonyms(conn, [identity_id])[identity_id]
+
+
+def add_external_link(conn: Connection, system: str, external_id: str, identity_id: str) -> bool:
+    """``False`` if ``(system, external_id)`` is already linked, also when linked concurrently."""
+    return conn.execute(text(
+        "insert into external_identity_links (system, external_id, identity_id)"
+        " values (:system, :external_id, :identity_id) on conflict (system, external_id) do nothing"),
+        {"system": system, "external_id": external_id, "identity_id": identity_id}).rowcount == 1
+
+
+def linked_identity(conn: Connection, system: str, external_id: str) -> str | None:
+    return conn.execute(text(
+        "select identity_id from external_identity_links"
+        " where system = :system and external_id = :external_id"),
+        {"system": system, "external_id": external_id}).scalar()
