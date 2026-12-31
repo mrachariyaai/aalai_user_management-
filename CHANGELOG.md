@@ -1,0 +1,56 @@
+# Changelog
+
+All notable changes to the AALAI platform. The format follows
+[Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and versions follow
+[Semantic Versioning](https://semver.org/spec/v2.0.0.html). [FEATURES.md](FEATURES.md)
+lists what each component does and its current version.
+
+## [0.2.0-alpha.1] - 2026-12-31
+
+This is the first pre-release of Plan 2 (identity and authentication), covering Tasks 0–2.
+
+### Added
+- **aalai-identity 0.1.0 (PF-01, new service):**
+  - user and business AALAI IDs with `did:web` DIDs;
+  - the platform DID document and one DID document per identity (404 for an unknown identity, 410 for a deleted one);
+  - a pseudonym per identity, used by audit records;
+  - `GET /v1/identity/me`, and publishing a user's public encryption key.
+- **aalai-common 0.2.0:**
+  - a master key with keys derived per purpose, AES-GCM field encryption and blind indexes;
+  - one routine that creates key files once (mode 0600, never overwritten);
+  - email and mobile normalisation and masking;
+  - settings classes for each service.
+- **aalai-audit 0.2.0:**
+  - personal fields (actor, on behalf of, IP, user agent) are kept in a side table that can be erased;
+  - when an identity is deleted, those fields are erased and the hash chain still verifies.
+- **aalai-gateway 0.2.0:** `/.well-known/did.json` is routed to identity.
+- Release bookkeeping: `VERSION`, `FEATURES.md`, this changelog, and `tests/test_versions.py`.
+
+### Changed
+- Platform routes now require `mfa` in the token's `amr` (403 `mfa_required` otherwise).
+- When the session store is unreachable, requests fail closed with 503 `session_store_unavailable`.
+- CI installs and tests the identity service.
+
+## [0.1.0] - 2026-12-31
+
+This is the Plan 1 foundation: the service framework, the API gateway, and the events and audit services.
+
+### Added
+- **aalai-common 0.1.0:**
+  - IDs, a standard error envelope, settings and a key-value store;
+  - one Postgres database per service, with a migrations runner and forced row-level security;
+  - signed service-to-service calls;
+  - user access-token verification and session revocation;
+  - a transactional outbox, CloudEvents, an idempotent inbox and a unit of work;
+  - access classes, request-audit middleware and a service app factory.
+- **aalai-events 0.1.0 (PF-11):**
+  - an event log, subscriptions and first-in, first-out delivery per subscriber;
+  - retries with backoff, and dead letters.
+- **aalai-audit 0.1.0 (PF-12):** an append-only audit log chained by hash, with a verify endpoint and a "my activity" view.
+- **aalai-gateway 0.1.0:**
+  - a single public entry point that routes requests by path prefix;
+  - internal APIs are blocked, and headers that clients could spoof are stripped.
+- Tooling: a local runner (`scripts/dev.sh`), cross-service end-to-end tests and CI.
+
+[0.2.0-alpha.1]: https://github.com/mrachariyaai/aalai_user_management-/compare/v0.1.0...v0.2.0-alpha.1
+[0.1.0]: https://github.com/mrachariyaai/aalai_user_management-/releases/tag/v0.1.0

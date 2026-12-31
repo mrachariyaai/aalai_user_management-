@@ -4,7 +4,7 @@ build-backend = "setuptools.build_meta"
 
 [project]
 name = "aalai-gateway"
-version = "0.1.0"
+version = "0.2.0"
 description = "AALAI API gateway: the single public entry point to the platform services"
 requires-python = ">=3.10"
 dependencies = ["aalai-common"]

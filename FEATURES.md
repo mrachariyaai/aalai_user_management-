@@ -1,0 +1,101 @@
+# AALAI Platform: Feature List
+
+Platform version: **0.2.0-alpha.1** (history in [CHANGELOG.md](CHANGELOG.md))
+
+## Versioning
+
+- **Platform version** (`VERSION`, Semantic Versioning):
+  - Each Phase 1 plan becomes `0.<plan>.0` when it merges to `main`.
+  - Each reviewed task pushed on a plan's branch is a pre-release `0.<plan>.0-alpha.<n>`.
+  - `1.0.0` is Phase 1 complete.
+  - Every release has an annotated git tag `v<version>`.
+- **Component versions**: every service and library has its own Semantic Version, kept in `pyproject.toml` and the package's `__version__`.
+  - A MINOR bump means new capability.
+  - A PATCH bump means a fix.
+  - MAJOR stays `0` until the Phase 1 release.
+- `tests/test_versions.py` keeps all of these in step.
+
+## Components
+
+| Component | Feature | Version | Status | Since |
+| --- | --- | --- | --- | --- |
+| `aalai-common` | Service framework (shared library) | 0.2.0 | Active | 0.1.0 |
+| `aalai-gateway` | API gateway (the only public entry point) | 0.2.0 | Active | 0.1.0 |
+| `aalai-identity` | PF-01 Identity | 0.1.0 | In progress (Plan 2) | 0.2.0-alpha.1 |
+| `aalai-events` | PF-11 Events | 0.1.0 | Core done | 0.1.0 |
+| `aalai-audit` | PF-12 Audit | 0.2.0 | Core done | 0.1.0 |
+
+Planned components:
+
+| Component | Feature | Plan |
+| --- | --- | --- |
+| authentication | PF-02 Authentication | Plan 2 (Tasks 7–13) |
+| user-profile | PF-03 User Profile | Plan 4 |
+| business-profile | PF-04 Business Profile | Plan 4 |
+| tenancy | PF-05 Tenancy | later Phase 1 plan |
+| authorization | PF-06 Authorization | later Phase 1 plan |
+| consent | PF-07 AALAI Consent Manager (data-blind) | Plan 6 |
+| data-vault | PF-08 Data Vault | later Phase 1 plan |
+| universal-access | PF-09 Universal Access | Plan 7 |
+| notifications | PF-10 Notifications | Plan 8 |
+| web apps (access, user, business, admin portals) | AALAI web apps | later Phase 1 plan |
+
+## Features
+
+The tag in brackets is the version that added the feature: `[component version · platform version]`.
+
+### Service framework (`aalai-common`)
+
+- `[0.1.0 · 0.1.0]` IDs: a type prefix plus a ULID. Also: a standard error envelope, settings from `AALAI_*` variables, and a key-value store (Redis or in-memory).
+- `[0.1.0 · 0.1.0]` One Postgres database per service: a migrations runner, row-level security forced per tenant, and a throwaway test cluster.
+- `[0.1.0 · 0.1.0]` Signed service-to-service calls: ES256 service JWTs that live 60 s, and a registry of service keys.
+- `[0.1.0 · 0.1.0]` User access-token verification: a cached key set (JWKS) that keeps the last good keys when a fetch fails, and session revocation.
+- `[0.1.0 · 0.1.0]` Events and audit:
+  - a transactional outbox with a relay;
+  - CloudEvents 1.0;
+  - an idempotent inbox;
+  - a unit of work;
+  - audit records.
+- `[0.1.0 · 0.1.0]` Access classes: PUBLIC, SELF, TENANT, CONSENT, PLATFORM and INTERNAL. Also: request-audit middleware and a service app factory.
+- `[0.2.0 · 0.2.0-alpha.1]` Account-data encryption:
+  - a master key with keys derived per purpose (HKDF);
+  - key files created once with mode 0600 and never overwritten, safe when several services start at once;
+  - AES-GCM field encryption;
+  - blind indexes for lookups.
+- `[0.2.0 · 0.2.0-alpha.1]` Email and mobile rules: different spellings of one identifier are normalised to one form, and identifiers can be masked for display.
+- `[0.2.0 · 0.2.0-alpha.1]` Platform routes require MFA. If the session store is down, requests fail closed with 503 rather than skipping the revocation check.
+
+### API gateway (`aalai-gateway`)
+
+- `[0.1.0 · 0.1.0]` One public entry point: the longest matching path prefix decides which service gets a request, and internal APIs are blocked however the path is spelled.
+- `[0.1.0 · 0.1.0]` Header handling: headers that clients could spoof are stripped or overwritten, and the client IP comes from the socket peer.
+- `[0.2.0 · 0.2.0-alpha.1]` `/.well-known/did.json` is routed to identity.
+
+### PF-01 Identity (`aalai-identity`)
+
+- `[0.1.0 · 0.2.0-alpha.1]` AALAI IDs for users (`usr_`) and businesses (`biz_`), each with a `did:web` DID.
+- `[0.1.0 · 0.2.0-alpha.1]` DID documents: the platform document at `/.well-known/did.json`, and one per identity at `/id/{ulid}/did.json`. An unknown identity returns 404; a deleted one returns 410.
+- `[0.1.0 · 0.2.0-alpha.1]` A pseudonym per identity, so audit records and other services never need the AALAI ID itself.
+- `[0.1.0 · 0.2.0-alpha.1]` `GET /v1/identity/me`, and publishing a user's public encryption key (P-256).
+- Planned in Plan 2:
+  - verified email and mobile identifiers;
+  - devices and external identity links;
+  - verifiable credentials and the Digital Identity Card;
+  - applications and agents.
+
+### PF-02 Authentication (planned in Plan 2)
+
+- Passwordless sign-in: one-time codes (OTP), passkeys and QR login.
+- Two-factor and recovery: TOTP as a second factor, MFA step-up, recovery codes and account recovery.
+- Sessions: rotating refresh tokens and a signing-key set (JWKS).
+- An OIDC provider, and client credentials for agents.
+
+### PF-11 Events (`aalai-events`)
+
+- `[0.1.0 · 0.1.0]` An event log and subscriptions. Delivery is first-in, first-out per subscriber.
+- `[0.1.0 · 0.1.0]` Failure handling: when a subscriber is down, delivery retries forever with backoff. An event the subscriber refuses is dead-lettered after 8 attempts.
+
+### PF-12 Audit (`aalai-audit`)
+
+- `[0.1.0 · 0.1.0]` An append-only audit log, chained by hash, with a verify endpoint and a "my activity" view.
+- `[0.2.0 · 0.2.0-alpha.1]` Personal fields (actor, on behalf of, IP, user agent) are kept in a side table that can be erased. When an identity is deleted, those fields are erased and the hash chain still verifies.
