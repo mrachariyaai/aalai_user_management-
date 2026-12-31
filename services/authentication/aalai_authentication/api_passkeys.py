@@ -2,6 +2,9 @@
 
 A passkey is something the person has, unlocked by something they are or know (user
 verification is required), so a sign-in with one is multi-factor on its own.
+
+Registering a passkey and removing a factor follow the rule of ``factors``: once the person holds a
+second factor, only a multi-factor session may.
 """
 from __future__ import annotations
 
@@ -18,11 +21,14 @@ from aalai_common.errors import Forbidden, NotFound, ValidationFailed
 from aalai_common.ids import is_valid_id
 from aalai_common.uow import unit_of_work
 
+from .factors import guard_factor_change
 from .identity_client import DeviceInfo, Text
 from .logins import direct_user, signed_in
+from .mfa import recovery_codes_left
 from .passkeys import DEFAULT_NAME, PasskeyInvalid, held_passkeys, revoke_passkey
 from .responses import NO_STORE
 from .sessions import record_login, utc
+from .totp import revoke_totp, totp_status
 
 log = logging.getLogger("aalai.authentication.passkeys")
 router = APIRouter()
@@ -47,6 +53,7 @@ class LoginBody(BaseModel):
 def registration_options(request: Request, ctx: RequestContext = Depends(direct_user)):
     state = request.app.state
     with state.db.transaction() as conn:
+        guard_factor_change(conn, ctx.principal)
         options = state.passkeys.registration_options(conn, ctx.principal.sub)
     return JSONResponse(options, headers=NO_STORE)
 
@@ -58,6 +65,7 @@ def register_passkey(body: RegisterBody, request: Request, ctx: RequestContext =
     state = request.app.state
     try:
         with unit_of_work(state.db, ctx) as uow:
+            guard_factor_change(uow.conn, ctx.principal)  # before the challenge is used up
             authenticator_id = state.passkeys.register(uow, ctx.principal.sub, body.credential,
                                                        name=(body.name or "").strip() or DEFAULT_NAME,
                                                        now=utc(state.clock))
@@ -108,17 +116,26 @@ def login_with_passkey(body: LoginBody, request: Request, ctx: RequestContext = 
 
 @router.get("/v1/auth/authenticators")
 def my_authenticators(request: Request, ctx: RequestContext = Depends(direct_user)):
-    """The person's sign-in factors besides one-time codes. TOTP and recovery codes come with Plan 2 Task 10."""
+    """The person's sign-in factors besides one-time codes: passkeys, the TOTP in use, recovery codes left."""
     with request.app.state.db.transaction() as conn:
         passkeys = held_passkeys(conn, ctx.principal.sub)
-    return {"passkeys": passkeys, "totp": {"enabled": False}, "recovery_codes_left": 0}
+        totp = totp_status(conn, ctx.principal.sub)
+        left = recovery_codes_left(conn, ctx.principal.sub)
+    return {"passkeys": passkeys, "totp": totp, "recovery_codes_left": left}
 
 
 @router.delete("/v1/auth/authenticators/{authenticator_id}", status_code=204)
 def remove_authenticator(authenticator_id: str, request: Request, ctx: RequestContext = Depends(direct_user)):
-    state = request.app.state
+    """Remove a passkey or the TOTP. Recovery codes go only as a set, when new ones are made."""
+    state, sub = request.app.state, ctx.principal.sub
     with unit_of_work(state.db, ctx) as uow:
-        if not revoke_passkey(uow, ctx.principal.sub, authenticator_id, now=utc(state.clock)):
-            raise NotFound()  # someone else's passkey is as unknown as a missing one
-        uow.audit("auth.passkey.deleted", resource_type="authenticator", resource_id=authenticator_id)
+        guard_factor_change(uow.conn, ctx.principal)
+        now = utc(state.clock)
+        if revoke_passkey(uow, sub, authenticator_id, now=now):
+            action = "auth.passkey.deleted"
+        elif revoke_totp(uow.conn, sub, authenticator_id, now=now):
+            action = "auth.totp.deleted"  # sign-ins by a code ask for no second factor any more
+        else:
+            raise NotFound()  # someone else's factor is as unknown as a missing one
+        uow.audit(action, resource_type="authenticator", resource_id=authenticator_id)
     return Response(status_code=204)

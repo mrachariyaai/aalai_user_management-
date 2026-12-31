@@ -18,6 +18,7 @@ from aalai_common.errors import Forbidden, ValidationFailed
 from aalai_common.ids import is_valid_id
 from aalai_common.uow import unit_of_work
 
+from .api_mfa import mfa_step
 from .identity_client import DeviceInfo
 from .logins import direct_user, signed_in
 from .otp import RESEND_AFTER_S, InvalidOtp, OtpClaim, OtpLocked, normalize_destination
@@ -95,7 +96,10 @@ def send_otp(body: SendBody, request: Request, ctx: RequestContext = access(Acce
 
 @router.post("/v1/auth/otp/verify")
 def verify_otp(body: VerifyBody, request: Request, ctx: RequestContext = access(AccessClass.PUBLIC)):
-    """Sign in with a code sent for ``signin``; a destination with no account gets a registration token."""
+    """Sign in with a code sent for ``signin``; a destination with no account gets a registration token.
+
+    An account with a TOTP in use gets ``mfa_required`` and an MFA token instead of a session.
+    """
     state = request.app.state
     claim = _verified(request, ctx, body.otp_id, body.code, "signin", sign_in=True)
     held = state.identity.lookup(claim.channel, claim.destination)
@@ -111,7 +115,11 @@ def verify_otp(body: VerifyBody, request: Request, ctx: RequestContext = access(
             uow.audit("auth.login.failed", resource_type="otp", resource_id=body.otp_id, result="denied",
                       reason="account_unavailable", details={"method": METHOD})
         raise Forbidden("account_unavailable", "This account cannot sign in")
-    # The second-factor step (Plan 2 Task 10) goes here: an identity with one answers before any session.
+    # Someone with a TOTP in use is asked for it (or a recovery code) before any session.
+    asked = mfa_step(request, ctx, identity_id=held["identity_id"], method=METHOD, amr=OTP_AMR, device=body.device,
+                     delivery=body.refresh_delivery)
+    if asked is not None:
+        return asked
     return signed_in(request, ctx, identity_id=held["identity_id"], amr=OTP_AMR, method=METHOD, device=body.device,
                      delivery=body.refresh_delivery, action="auth.login.succeeded", warn_new_device=True)
 

@@ -221,6 +221,16 @@
           <label class="inline"><input type="checkbox" name="accept_terms">I accept the AALAI terms</label>
           <button>Register</button>
         </form>
+        <form method="post" autocomplete="off" id="mfa-verify-form" hidden>
+          <h2>4. Second factor</h2>
+          <p class="hint">This account has TOTP turned on, so the code alone does not sign in. POST /v1/auth/mfa/verify
+            (gateway) with the MFA token the verify gave, kept in page memory only, and a code from the authenticator
+            app or a recovery code. The token lasts five minutes and allows five tries.</p>
+          <label>Method <select name="method"><option value="totp">TOTP code</option>
+            <option value="recovery_code">Recovery code</option></select></label>
+          <label>Code <input name="code" required autocomplete="one-time-code"></label>
+          <button>Verify</button>
+        </form>
         <div class="panel" id="signed-in" hidden>
           <h2>Signed in</h2>
           <p>AALAI ID <code id="signed-in-id"></code></p>
@@ -245,7 +255,8 @@
         <form method="post" autocomplete="off" id="passkey-register-form">
           <h2>Register a passkey</h2>
           <p class="hint">Signed in only. POST /v1/auth/passkeys/register/options, the browser's passkey prompt, then
-            POST /v1/auth/passkeys/register/verify.</p>
+            POST /v1/auth/passkeys/register/verify. Once you hold a second factor, it needs a multi-factor session
+            (see the MFA tab).</p>
           <label>Name (optional) <input name="name" maxlength="100"></label>
           <button>Register a passkey</button>
         </form>
@@ -260,6 +271,44 @@
             there too.</p>
           <label>Authenticator ID <input name="id" required></label>
           <button>Remove</button>
+        </form>
+      </section>
+
+      <section data-title="MFA" data-needs-sign-in>
+        <p class="hint">TOTP is an optional second factor: once it is on, a sign-in with a code also asks for a TOTP
+          code or a recovery code. Once you hold a second factor (TOTP or a passkey), changing any sign-in factor
+          needs a multi-factor session, or the answer is 403 mfa_required: sign in with a passkey, or with a code and
+          then the second factor.</p>
+        <form method="post" autocomplete="off" data-call="enrollTotp">
+          <h2>1. Enrol TOTP</h2>
+          <p class="hint">POST /v1/auth/totp/enroll. The secret is shown once, here, as text: type it, or the otpauth
+            URI, into an authenticator app. A new enrolment replaces one not yet confirmed.</p>
+          <button>Enrol</button>
+          <p>Secret</p>
+          <pre id="totp-secret"></pre>
+          <p>otpauth URI</p>
+          <pre id="totp-uri"></pre>
+        </form>
+        <form method="post" autocomplete="off" data-call="confirmTotp">
+          <h2>2. Confirm TOTP</h2>
+          <p class="hint">POST /v1/auth/totp/confirm with the code the app shows now. TOTP is on from then, in place
+            of the TOTP in use, if any.</p>
+          <label>Code <input name="code" required inputmode="numeric" autocomplete="one-time-code"></label>
+          <button>Confirm</button>
+        </form>
+        <form method="post" autocomplete="off" data-call="recoveryCodes">
+          <h2>Recovery codes</h2>
+          <p class="hint">POST /v1/auth/recovery-codes: ten codes, each usable once instead of a TOTP code. They are
+            shown once, here; making new ones revokes those left.</p>
+          <button>Make new recovery codes</button>
+          <pre id="recovery-codes"></pre>
+        </form>
+        <form method="post" autocomplete="off" data-call="removeTotp">
+          <h2>Turn TOTP off</h2>
+          <p class="hint">DELETE /v1/auth/authenticators/{id} with the TOTP's ID (GET /v1/auth/authenticators, on
+            the Passkeys tab, shows it). A sign-in with a code then asks for no second factor.</p>
+          <label>TOTP authenticator ID <input name="id" required></label>
+          <button>Turn off</button>
         </form>
       </section>
 

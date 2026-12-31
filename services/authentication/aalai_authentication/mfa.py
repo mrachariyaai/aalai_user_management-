@@ -1,0 +1,214 @@
+"""The MFA step of a sign-in, and recovery codes.
+
+An MFA token is 32 random bytes, base64url, given only to someone who has just proved a first
+factor for an identity with a TOTP in use. The KV keeps its record for 300 s under the token's
+SHA-256, never the token: the identity, the first factor's method and ``amr``, the refresh
+delivery its request asked for, and its device, encrypted (``aad`` = that hash) since a device
+token may be in it. Each record has its own ``mfc_`` id, which records name instead of the token.
+
+A token may be tried five times, counted by an atomic increment apart from its record, so
+parallel attempts never get more; the fifth failure deletes it. A right code works only for the
+request that first sets the token's consumed-marker (``setnx``), inside the unit of work that
+spends the code: of two racing right answers one makes a session, and the other's transaction,
+and so its code, is rolled back.
+
+Recovery codes come ten at a time, as ``XXXXX-XXXXX``: 50 random bits each, base32. They are
+shown once and kept as an HMAC (key derived for ``authentication:recovery-code:v1``) of the AALAI
+ID and the code. Case, hyphens and spaces do not matter when one is typed. A code works once (a
+conditional update revokes it), and a new set revokes the codes left of the last.
+
+Without the KV no MFA step starts or ends: 503 ``mfa_store_unavailable``. Tokens and codes never
+reach logs, events, audit records or error messages.
+"""
+from __future__ import annotations
+
+import hashlib
+import hmac
+import json
+import secrets
+from dataclasses import dataclass, replace
+from datetime import datetime
+from typing import Callable
+
+from sqlalchemy import text
+from sqlalchemy.engine import Connection
+
+from aalai_common.errors import AalaiError
+from aalai_common.ids import new_id
+from aalai_common.keys import FieldCipher
+from aalai_common.kv import KV
+
+from .identity_client import DeviceInfo
+from .otp import FailClosedKV
+from .sessions import MAX_TOKEN_LENGTH, token_hash
+
+MFA_DEVICE_KEY_LABEL = "authentication:mfa-device:v1"  # encrypts the device in an MFA token's record
+RECOVERY_CODE_KEY_LABEL = "authentication:recovery-code:v1"  # HMAC of the recovery codes
+MFA_TTL_S = 300
+MFA_ATTEMPTS = 5
+MFA_TOKEN_BYTES = 32
+RECOVERY_CODES = 10
+RECOVERY_ALPHABET = "ABCDEFGHIJKLMNOPQRSTUVWXYZ234567"  # base32 (RFC 4648): 5 bits a character
+RECOVERY_CODE_CHARS = 10  # 50 bits
+
+
+class MfaKV(FailClosedKV):
+    """The KV that MFA tokens live in. Not reaching it is 503: no MFA step starts or ends."""
+
+    store = "MFA store"
+    code, message = "mfa_store_unavailable", "Multi-factor sign-in cannot be handled right now"
+
+
+@dataclass(frozen=True)
+class MfaChallenge:
+    """What an MFA token stands for: the first factor of a sign-in still waiting for a second."""
+
+    key: str  # the token's SHA-256
+    challenge_id: str  # mfc_: what records name
+    identity_id: str
+    method: str  # the first factor's sign-in method
+    amr: list[str]  # and its amr
+    delivery: str  # the refresh delivery its request asked for
+    device: DeviceInfo  # the device it was made on
+    expires_at: float
+    attempt: int = 0  # this attempt's number
+
+
+class MfaRefused(AalaiError):
+    """A refused MFA step. ``challenge`` is the one it was for, when the token still named one."""
+
+    default_status = 400
+
+    def __init__(self, code: str, message: str, challenge: MfaChallenge | None = None):
+        super().__init__(code, message)
+        self.challenge = challenge
+
+
+def invalid_mfa_token(challenge: MfaChallenge | None = None) -> MfaRefused:
+    """Unknown, expired, complete, out of attempts, or shown with another device: sign in again."""
+    return MfaRefused("invalid_mfa_token", "This sign-in step has ended; sign in again", challenge)
+
+
+def invalid_mfa_code(challenge: MfaChallenge) -> MfaRefused:
+    return MfaRefused("invalid_mfa_code", "The code is not valid", challenge)
+
+
+class MfaChallenges:
+    def __init__(self, kv: KV, cipher: FieldCipher, clock: Callable[[], float], *, ttl_s: int = MFA_TTL_S,
+                 max_attempts: int = MFA_ATTEMPTS):
+        self.kv = MfaKV(kv)
+        self.cipher = cipher
+        self.clock = clock
+        self.ttl_s = ttl_s
+        self.max_attempts = max_attempts
+
+    def issue(self, *, identity_id: str, method: str, amr: list[str], device: DeviceInfo | None,
+              delivery: str) -> str:
+        """A new MFA token for a sign-in by ``method`` (``amr``), on ``device``. Given only to its requester."""
+        token = secrets.token_urlsafe(MFA_TOKEN_BYTES)
+        key = token_hash(token)
+        record = {"challenge_id": new_id("mfc"), "identity_id": identity_id, "method": method, "amr": list(amr),
+                  "delivery": delivery, "expires_at": self.clock() + self.ttl_s,
+                  "device": self.cipher.encrypt((device or DeviceInfo()).model_dump_json(), aad=key)}
+        self.kv.set(f"mfa:{key}", json.dumps(record), self.ttl_s)
+        return token
+
+    def attempt(self, token: str, *, device: DeviceInfo | None) -> MfaChallenge:
+        """Count one attempt at the challenge ``token`` stands for: the challenge, if it may be tried.
+
+        ``device``, when given, must be the one the sign-in began on. ``MfaRefused``
+        (``invalid_mfa_token``) otherwise, and for a token unknown, expired, complete, or out of attempts.
+        """
+        challenge = self._live(token)
+        if device is not None and device != challenge.device:  # someone else's copy, or a confused client
+            self.kv.delete(f"mfa:{challenge.key}")
+            raise invalid_mfa_token(challenge)
+        # The counter outlives the record and is never reset, so requests that read the record before
+        # it was deleted cannot start counting again.
+        attempt = self.kv.incr(f"mfa:{challenge.key}:attempts", self.ttl_s)
+        if attempt > self.max_attempts:  # a parallel attempt, after the last one allowed
+            self.kv.delete(f"mfa:{challenge.key}")
+            raise invalid_mfa_token(challenge)
+        return replace(challenge, attempt=attempt)
+
+    def failed(self, challenge: MfaChallenge) -> MfaRefused:
+        """A wrong code: the refusal to answer with. The last attempt allowed ends the challenge."""
+        if challenge.attempt >= self.max_attempts:
+            self.kv.delete(f"mfa:{challenge.key}")
+        return invalid_mfa_code(challenge)
+
+    def complete(self, challenge: MfaChallenge) -> None:
+        """End the challenge as done, once: ``invalid_mfa_token`` if a racing request did it first.
+
+        Call it in the unit of work that spends the code, so a loser's code is not spent.
+        """
+        if not self.kv.setnx(f"mfa:{challenge.key}:used", "1", self.ttl_s):
+            raise invalid_mfa_token(challenge)
+        self.kv.delete(f"mfa:{challenge.key}")
+
+    def _live(self, token: str) -> MfaChallenge:
+        if not token or len(token) > MAX_TOKEN_LENGTH:
+            raise invalid_mfa_token()
+        key = token_hash(token)
+        raw = self.kv.get(f"mfa:{key}")
+        if raw is None:
+            raise invalid_mfa_token()
+        record = json.loads(raw)
+        challenge = MfaChallenge(
+            key=key, challenge_id=record["challenge_id"], identity_id=record["identity_id"], method=record["method"],
+            amr=record["amr"], delivery=record["delivery"], expires_at=record["expires_at"],
+            device=DeviceInfo.model_validate_json(self.cipher.decrypt(record["device"], aad=key)))
+        if self.clock() >= challenge.expires_at:
+            self.kv.delete(f"mfa:{key}")
+            raise invalid_mfa_token(challenge)
+        return challenge
+
+
+def _typed(code: str) -> str | None:
+    """A recovery code as typed, in the one spelling it is kept as; ``None`` if it cannot be one."""
+    typed = "".join(code.split()).replace("-", "").upper()
+    if len(typed) != RECOVERY_CODE_CHARS or any(c not in RECOVERY_ALPHABET for c in typed):
+        return None
+    return typed
+
+
+class RecoveryCodes:
+    def __init__(self, key: bytes):
+        self.key = key
+
+    def _digest(self, identity_id: str, code: str) -> str:
+        return hmac.new(self.key, f"{identity_id}:{code}".encode(), hashlib.sha256).hexdigest()
+
+    def generate(self, conn: Connection, identity_id: str, *, now: datetime) -> tuple[str, list[str]]:
+        """A new set in place of the codes left: the authenticator id of its first code, and the codes."""
+        conn.execute(text(
+            "update authenticators set revoked_at = :now where identity_id = :identity_id"
+            " and type = 'recovery_code' and revoked_at is null"), {"now": now, "identity_id": identity_id})
+        codes: list[str] = []
+        while len(codes) < RECOVERY_CODES:
+            code = "".join(secrets.choice(RECOVERY_ALPHABET) for _ in range(RECOVERY_CODE_CHARS))
+            if code not in codes:
+                codes.append(code)
+        rows = [{"id": new_id("atr"), "identity_id": identity_id, "code_hash": self._digest(identity_id, code),
+                 "now": now} for code in codes]
+        conn.execute(text(
+            "insert into authenticators (id, identity_id, type, code_hash, created_at, confirmed_at)"
+            " values (:id, :identity_id, 'recovery_code', :code_hash, :now, :now)"), rows)
+        half = RECOVERY_CODE_CHARS // 2
+        return rows[0]["id"], [f"{code[:half]}-{code[half:]}" for code in codes]
+
+    def use(self, conn: Connection, identity_id: str, code: str, *, now: datetime) -> bool:
+        """Spend one of the person's codes as a second factor. ``False`` if it is none of theirs left."""
+        typed = _typed(code)
+        if typed is None:
+            return False
+        return conn.execute(text(
+            "update authenticators set revoked_at = :now, last_used_at = :now where identity_id = :identity_id"
+            " and type = 'recovery_code' and code_hash = :code_hash and revoked_at is null"),
+            {"now": now, "identity_id": identity_id, "code_hash": self._digest(identity_id, typed)}).rowcount == 1
+
+
+def recovery_codes_left(conn: Connection, identity_id: str) -> int:
+    return conn.execute(text(
+        "select count(*) from authenticators where identity_id = :identity_id and type = 'recovery_code'"
+        " and revoked_at is null"), {"identity_id": identity_id}).scalar_one()

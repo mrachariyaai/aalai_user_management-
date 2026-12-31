@@ -110,6 +110,21 @@ def test_passkeys_tab_says_to_open_the_console_at_localhost():
         assert used in script, used
 
 
+def test_mfa_tab_enrols_totp_and_sign_in_answers_the_mfa_step():
+    static = REPO_ROOT / "tools" / "dev-console" / "aalai_dev_console" / "static"
+    page, script = (static / "index.html").read_text(), (static / "app.js").read_text()
+    section = page[page.index('<section data-title="MFA" data-needs-sign-in>'):]
+    section = section[:section.index("</section>")]
+    assert {"confirmTotp", "removeTotp"} <= set(re.findall(r'data-call="([A-Za-z]+)"', section))
+    for shown in ('id="totp-secret"', 'id="totp-uri"', 'id="recovery-codes"'):  # as text, for typing in
+        assert shown in section, shown
+    sign_in = page[page.index('<section data-title="Sign in">'):]
+    assert 'id="mfa-verify-form"' in sign_in[:sign_in.index("</section>")]
+    for used in ("/v1/auth/totp/enroll", "/v1/auth/totp/confirm", "/v1/auth/recovery-codes", "/v1/auth/mfa/verify",
+                 '"mfa_required"', "mfaToken"):
+        assert used in script, used
+
+
 def test_call_signs_a_service_token_as_the_chosen_caller(dev):
     upstream = Upstream()
     resp = call(console(dev, upstream), method="POST", path="/internal/v1/identifiers:lookup",

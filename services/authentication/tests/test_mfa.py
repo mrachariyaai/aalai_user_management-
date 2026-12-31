@@ -1,0 +1,754 @@
+"""TOTP, the MFA step after a sign-in with a code, recovery codes, and who may change a sign-in factor."""
+import hashlib
+import hmac
+import json
+import logging
+import re
+import threading
+import time
+from datetime import datetime
+
+import jwt
+import pyotp
+import pytest
+from fastapi import APIRouter
+from fastapi.testclient import TestClient
+from sqlalchemy import text
+
+from aalai_authentication.identity_client import DeviceInfo
+from aalai_authentication.main import build_app
+from aalai_common.access import AccessClass, StaticAuthz, access
+from aalai_common.app import create_service
+from aalai_common.config import ServiceSettings
+from aalai_common.context import RequestContext
+from aalai_common.ids import is_valid_id, new_id
+from aalai_common.keys import FieldCipher, LocalKeyManager
+from aalai_common.kv import MemoryKV, RedisKV
+from aalai_common.migrate import apply_migrations
+from aalai_common.testing import TempRedis
+from aalai_common.tokens import JwksCache, SessionRevocations, TokenVerifier
+from soft_authenticator import SoftAuthenticator
+
+EMAIL, OTHER_EMAIL = "person@example.com", "other@example.com"
+CLIENT_IP, CLIENT_UA = "203.0.113.7", "TestPhone/1.0"
+PHONE = {"X-Forwarded-For": CLIENT_IP, "User-Agent": CLIENT_UA}
+TOKEN_FIELDS = {"access_token", "token_type", "expires_in", "session_id", "refresh_token"}
+LOGIN_FIELDS = "identity_id, method, result, reason, device_id, ip, user_agent"
+RP_ID, ORIGIN = "localhost", "http://localhost:3100"
+MFA_AMR = ("otp", "totp", "mfa")
+STEP = 30  # seconds in a TOTP time step
+NOT_ENABLED = {"enabled": False, "id": None, "confirmed_at": None}
+
+
+@pytest.fixture(autouse=True)
+def early_clock(env):
+    """The app's clock 1 s into a TOTP step ten steps ago.
+
+    A test then has whole steps to use before it moves the clock on, and the tokens minted
+    meanwhile stay valid in real time (the verifier checks ``iat`` against the real clock).
+    """
+    env["clock"].offset = -(time.time() % STEP) - 10 * STEP + 1
+
+
+def _rows(env, sql, **params):
+    with env["db"].transaction() as c:
+        return [dict(r) for r in c.execute(text(sql), params).mappings().all()]
+
+
+def _events(env, type: str) -> list[dict]:
+    return [r["data"] for r in _rows(env, "select data from event_outbox where type = :t order by seq", t=type)]
+
+
+def _audits(env, action: str) -> list[tuple]:
+    return [(a["actor_id"], a["actor_type"], a["resource_type"], a["resource_id"], a["result"], a["reason"],
+             a["details"]) for a in _events(env, "audit.recorded") if a["action"] == action]
+
+
+def _logins(env) -> list[dict]:
+    return _rows(env, f"select {LOGIN_FIELDS} from login_events order by occurred_at, id")
+
+
+def _error(resp) -> str:
+    return resp.json()["error"]["code"]
+
+
+def _claims(access_token: str) -> dict:
+    return jwt.decode(access_token, options={"verify_signature": False})
+
+
+def _bearer(token: str) -> dict:
+    return {"Authorization": "Bearer " + token}
+
+
+def _later(env, seconds: float) -> None:
+    env["clock"].offset += seconds
+
+
+def _next_step(env) -> None:
+    """On to the next TOTP step, and past the 30 s a destination waits between codes."""
+    _later(env, 31)
+
+
+def _master(env) -> LocalKeyManager:
+    return LocalKeyManager.load_or_create(env["settings"].master_key_path)
+
+
+def _person(env, email: str = EMAIL) -> dict:
+    """A person with an account under ``email``, and a session of theirs from a code alone."""
+    return env["sign_in"](env["identity"].create_identity("user", {"type": "email", "value": email})["id"])
+
+
+def _mfa_session(env, person: dict, amr=MFA_AMR) -> dict:
+    return env["sign_in"](person["identity_id"], amr=amr)
+
+
+def _totp(env, secret: str, steps: int = 0) -> str:
+    """The code of ``secret`` for the time step ``steps`` away from the app's clock."""
+    return pyotp.TOTP(secret).at(env["clock"]() + steps * STEP)
+
+
+def _wrong(code: str) -> str:
+    return f"{(int(code) + 1) % 1000000:06d}"
+
+
+def _enroll(env, auth: dict) -> dict:
+    resp = env["client"].post("/v1/auth/totp/enroll", headers=auth)
+    assert resp.status_code == 201, resp.text
+    return resp.json()
+
+
+def _confirm(env, auth: dict, code: str):
+    return env["client"].post("/v1/auth/totp/confirm", headers=auth, json={"code": code})
+
+
+def _with_totp(env, person: dict) -> dict:
+    """Enrol and confirm a TOTP for ``person`` with this step's code: the enrolment."""
+    enrolled = _enroll(env, person["auth"])
+    resp = _confirm(env, person["auth"], _totp(env, enrolled["secret"]))
+    assert resp.status_code == 200, resp.text
+    return enrolled
+
+
+def _recovery_codes(env, auth: dict) -> list[str]:
+    resp = env["client"].post("/v1/auth/recovery-codes", headers=auth)
+    assert resp.status_code == 201, resp.text
+    return resp.json()["codes"]
+
+
+def _recovery_hash(env, identity_id: str, code: str) -> str:
+    key = _master(env).derive("authentication:recovery-code:v1")
+    return hmac.new(key, f"{identity_id}:{code.replace('-', '')}".encode(), hashlib.sha256).hexdigest()
+
+
+def _authenticators(env, auth: dict) -> dict:
+    resp = env["client"].get("/v1/auth/authenticators", headers=auth)
+    assert resp.status_code == 200, resp.text
+    return resp.json()
+
+
+def _register_passkey(env, auth: dict, authenticator: SoftAuthenticator):
+    options = env["client"].post("/v1/auth/passkeys/register/options", headers=auth)
+    assert options.status_code == 200, options.text
+    return env["client"].post("/v1/auth/passkeys/register/verify", headers=auth,
+                              json={"credential": authenticator.create(options.json())})
+
+
+def _sign_in(env, email: str = EMAIL, *, client=None, headers=None, **body):
+    """Sign in with a code sent to ``email``, as the dev inbox received it: the answer of the verify."""
+    c = client or env["client"]
+    sent = c.post("/v1/auth/otp/send", json={"channel": "email", "destination": email, "purpose": "signin"})
+    assert sent.status_code == 202, sent.text
+    code = c.post("/v1/auth/dev/inbox", json={"destination": email}).json()["codes"][0]["code"]
+    return c.post("/v1/auth/otp/verify", headers=headers or {},
+                  json={"otp_id": sent.json()["otp_id"], "code": code, **body})
+
+
+def _mfa_token(env, email: str = EMAIL, **kwargs) -> str:
+    resp = _sign_in(env, email, **kwargs)
+    assert resp.status_code == 200 and resp.json()["status"] == "mfa_required", resp.text
+    return resp.json()["mfa_token"]
+
+
+def _mfa(env, token: str, method: str, code: str, *, client=None, headers=None, **body):
+    return (client or env["client"]).post("/v1/auth/mfa/verify", headers=headers or {},
+                                          json={"mfa_token": token, "method": method, "code": code, **body})
+
+
+def _mfa_key(token: str) -> str:
+    return "mfa:" + hashlib.sha256(token.encode()).hexdigest()
+
+
+# TOTP
+
+
+def test_totp_enroll_confirm_and_secret_encrypted_at_rest(env):
+    c, person = env["client"], _person(env)
+    sub, auth = person["identity_id"], person["auth"]
+    resp = c.post("/v1/auth/totp/enroll", headers=auth)
+    assert resp.status_code == 201, resp.text
+    assert resp.headers["cache-control"] == "no-store"
+    enrolled = resp.json()
+    assert set(enrolled) == {"authenticator_id", "secret", "otpauth_uri"}
+    atr, secret = enrolled["authenticator_id"], enrolled["secret"]
+    assert is_valid_id(atr, "atr") and re.fullmatch(r"[A-Z2-7]{32}", secret)  # 160 random bits, base32
+    assert enrolled["otpauth_uri"] == f"otpauth://totp/AALAI:{sub}?secret={secret}&issuer=AALAI"
+
+    # Kept encrypted and bound to its own row; not in use until it is confirmed.
+    [row] = _rows(env, "select id, identity_id, type, secret_enc, code_hash, last_used_step, confirmed_at,"
+                       " revoked_at from authenticators")
+    assert {k: v for k, v in row.items() if k != "secret_enc"} == {
+        "id": atr, "identity_id": sub, "type": "totp", "code_hash": None, "last_used_step": None,
+        "confirmed_at": None, "revoked_at": None}
+    assert row["secret_enc"].startswith("v1.") and secret not in row["secret_enc"]
+    cipher = FieldCipher(_master(env).derive("authentication:totp:v1"))
+    assert cipher.decrypt(row["secret_enc"], aad=atr) == secret
+    with pytest.raises(ValueError):
+        cipher.decrypt(row["secret_enc"], aad=new_id("atr"))
+    assert _authenticators(env, auth)["totp"] == NOT_ENABLED
+    assert "access_token" in _sign_in(env).json()  # no second factor asked for yet
+
+    # A new enrolment replaces an unconfirmed one at once.
+    again = _enroll(env, auth)
+    assert again["secret"] != secret and again["authenticator_id"] != atr
+    assert _rows(env, "select id from authenticators where revoked_at is null") == [{"id": again["authenticator_id"]}]
+    for code in (_totp(env, secret), "12345", "1234567", "12345a", "", "١٢٣٤٥٦"):
+        resp = _confirm(env, auth, code)
+        assert (resp.status_code, _error(resp)) == (400, "invalid_totp_code"), code
+    code = _totp(env, again["secret"])
+    resp = _confirm(env, auth, f" {code[:3]} {code[3:]} ")  # as authenticator apps show it
+    assert resp.status_code == 200, resp.text
+    status = resp.json()
+    assert status == {"enabled": True, "id": again["authenticator_id"], "confirmed_at": status["confirmed_at"]}
+    assert _authenticators(env, auth)["totp"] == status
+    [row] = _rows(env, "select confirmed_at, last_used_step from authenticators where id = :id",
+                  id=again["authenticator_id"])
+    assert row == {"confirmed_at": datetime.fromisoformat(status["confirmed_at"]),
+                   "last_used_step": int(env["clock"]() // STEP)}  # its code is used up
+    resp = _confirm(env, _mfa_session(env, person)["auth"], _totp(env, again["secret"], 1))
+    assert (resp.status_code, _error(resp)) == (409, "totp_not_enrolled")  # nothing is left to confirm
+
+
+def test_totp_code_replay_rejected(env):
+    person = _person(env)
+    secret = _enroll(env, person["auth"])["secret"]
+    for steps in (-2, 2):  # the window is one step (30 s) either side
+        assert _error(_confirm(env, person["auth"], _totp(env, secret, steps))) == "invalid_totp_code", steps
+    assert _confirm(env, person["auth"], _totp(env, secret)).status_code == 200  # this step is used now
+
+    token = _mfa_token(env)
+    for steps in (0, -1, -2, 2):  # the step used, an older one, and two outside the window
+        resp = _mfa(env, token, "totp", _totp(env, secret, steps))
+        assert (resp.status_code, _error(resp)) == (400, "invalid_mfa_code"), steps
+    assert _mfa(env, token, "totp", _totp(env, secret, 1)).status_code == 200  # the next step, in the window
+
+    _next_step(env)  # the step just used is now the current one
+    token = _mfa_token(env)
+    assert _error(_mfa(env, token, "totp", _totp(env, secret))) == "invalid_mfa_code"
+    assert _mfa(env, token, "totp", _totp(env, secret, 1)).status_code == 200
+    assert _rows(env, "select last_used_step from authenticators") == [
+        {"last_used_step": int(env["clock"]() // STEP) + 1}]
+
+
+# The MFA step
+
+
+def test_otp_login_with_totp_requires_mfa_step(env):
+    c, kv, identity = env["client"], env["kv"], env["identity"]
+    person = _person(env)
+    sub = person["identity_id"]
+    secret = _with_totp(env, person)["secret"]
+    sessions = _rows(env, "select id from sessions")
+    touched, touch = [], identity.touch_device
+    identity.touch_device = lambda identity_id, device: touched.append(device) or touch(identity_id, device)
+    _next_step(env)
+
+    resp = _sign_in(env, headers=PHONE, device={"name": "Phone", "platform": "android"}, refresh_delivery="cookie")
+    assert resp.status_code == 200, resp.text
+    assert resp.headers["cache-control"] == "no-store" and "set-cookie" not in resp.headers
+    token = resp.json()["mfa_token"]
+    assert resp.json() == {"status": "mfa_required", "mfa_token": token, "methods": ["totp", "recovery_code"]}
+    assert re.fullmatch(r"[A-Za-z0-9_-]{43}", token)  # 32 random bytes, base64url
+    # No session and no device yet. The KV keeps the token's SHA-256, never the token, nor the device in clear.
+    assert _rows(env, "select id from sessions") == sessions and touched == []
+    raw = kv.get(_mfa_key(token))
+    assert token not in raw and "Phone" not in raw and "android" not in raw
+    record = json.loads(raw)
+    assert (record["identity_id"], record["amr"]) == (sub, ["otp"]) and is_valid_id(record["challenge_id"], "mfc")
+    assert _logins(env)[-1] == {"identity_id": sub, "method": "otp", "result": "mfa_required", "reason": None,
+                                "device_id": None, "ip": CLIENT_IP, "user_agent": CLIENT_UA}
+
+    # The session is for the device, and in the delivery, of the request that began the sign-in.
+    resp = _mfa(env, token, "totp", _totp(env, secret), headers=PHONE)
+    assert resp.status_code == 200, resp.text
+    done = resp.json()
+    assert set(done) == TOKEN_FIELDS - {"refresh_token"} | {"device_token"}
+    assert resp.headers["set-cookie"].startswith("aalai_rt=") and resp.headers["cache-control"] == "no-store"
+    claims = _claims(done["access_token"])
+    assert (claims["sub"], claims["sid"], claims["amr"]) == (sub, done["session_id"], ["otp", "totp", "mfa"])
+    assert touched == [DeviceInfo(name="Phone", platform="android", user_agent=CLIENT_UA)]
+    device_id = identity.devices[done["device_token"]]["device_id"]
+    assert _rows(env, "select identity_id, device_id, amr, ip, user_agent from sessions where id = :id",
+                 id=done["session_id"]) == [{"identity_id": sub, "device_id": device_id, "amr": ["otp", "totp", "mfa"],
+                                             "ip": CLIENT_IP, "user_agent": CLIENT_UA}]
+    assert _error(_mfa(env, token, "totp", _totp(env, secret, 1))) == "invalid_mfa_token"  # used up
+    assert kv.get(_mfa_key(token)) is None
+
+    # The step's own request may name the same device again, and a delivery of its own.
+    _next_step(env)
+    known = {"device_token": done["device_token"]}
+    token = _mfa_token(env, device=known, refresh_delivery="cookie")
+    resp = _mfa(env, token, "totp", _totp(env, secret), device=known, refresh_delivery="body")
+    assert set(resp.json()) == TOKEN_FIELDS  # a known device: no new device token
+    assert "set-cookie" not in resp.headers
+
+    # An account that became unavailable meanwhile is told so only after a right second factor.
+    _next_step(env)
+    token = _mfa_token(env)
+    challenge_id = json.loads(kv.get(_mfa_key(token)))["challenge_id"]
+    assert challenge_id != record["challenge_id"]  # every token has its own
+    identity.identities[sub]["status"] = "suspended"
+    assert _error(_mfa(env, token, "totp", _wrong(_totp(env, secret)), headers=PHONE)) == "invalid_mfa_code"
+    resp = _mfa(env, token, "totp", _totp(env, secret), headers=PHONE)
+    assert (resp.status_code, _error(resp)) == (403, "account_unavailable")
+    assert len(_rows(env, "select 1 from sessions where 'mfa' = any(amr)")) == 2
+    assert _audits(env, "auth.login.failed") == [
+        (None, "anonymous", "mfa_challenge", challenge_id, "denied", "account_unavailable", {"method": "otp"})]
+    assert _logins(env)[-2:] == [
+        {"identity_id": sub, "method": "totp", "result": "failure", "reason": "invalid_mfa_code", "device_id": None,
+         "ip": CLIENT_IP, "user_agent": CLIENT_UA},
+        {"identity_id": sub, "method": "otp", "result": "failure", "reason": "account_unavailable",
+         "device_id": None, "ip": CLIENT_IP, "user_agent": CLIENT_UA}]
+    identity.identities[sub]["status"] = "active"
+
+    # A passkey sign-in is multi-factor on its own: it is asked for nothing more.
+    mfa = _mfa_session(env, person)
+    passkey = SoftAuthenticator(RP_ID, ORIGIN)
+    assert _register_passkey(env, mfa["auth"], passkey).status_code == 201
+    options = c.post("/v1/auth/passkeys/login/options").json()
+    resp = c.post("/v1/auth/passkeys/login/verify",
+                  json={"challenge_id": options["challenge_id"], "credential": passkey.get(options["options"])})
+    assert resp.status_code == 200 and _claims(resp.json()["access_token"])["amr"] == ["passkey", "mfa"]
+
+
+def test_mfa_token_is_bound_to_its_device_works_once_and_expires(env):
+    person = _person(env)
+    secret = _with_totp(env, person)["secret"]
+    _next_step(env)
+    token = _mfa_token(env, device={"name": "Phone"})
+    resp = _mfa(env, token, "totp", _totp(env, secret), device={"name": "Elsewhere"})
+    assert (resp.status_code, _error(resp)) == (400, "invalid_mfa_token")
+    assert _error(_mfa(env, token, "totp", _totp(env, secret))) == "invalid_mfa_token"  # shown elsewhere: dead
+    for token in ("", "x" * 600, "not-a-token", new_id("mfc")):
+        assert _error(_mfa(env, token, "totp", _totp(env, secret))) == "invalid_mfa_token"
+
+    _next_step(env)
+    token = _mfa_token(env)
+    _later(env, 300)
+    assert _error(_mfa(env, token, "totp", _totp(env, secret))) == "invalid_mfa_token"  # 300 s, and no more
+    assert len(_rows(env, "select 1 from sessions where 'mfa' = any(amr)")) == 0
+
+
+def test_mfa_token_five_attempts_then_dead(env):
+    person = _person(env)
+    codes = _recovery_codes(env, person["auth"])
+    secret = _with_totp(env, person)["secret"]
+    _next_step(env)
+    token = _mfa_token(env)
+    resp = _mfa(env, token, "password", "x")
+    assert (resp.status_code, _error(resp)) == (422, "validation_failed")  # no attempt: refused unread
+    wrong = [("totp", _wrong(_totp(env, secret))), ("recovery_code", "AAAAA-AAAAA"), ("totp", "abc"),
+             ("recovery_code", "not a recovery code"), ("totp", _wrong(_wrong(_totp(env, secret))))]
+    for method, code in wrong:
+        resp = _mfa(env, token, method, code)
+        assert (resp.status_code, _error(resp)) == (400, "invalid_mfa_code"), (method, code)
+    for method, code in (("totp", _totp(env, secret)), ("recovery_code", codes[0])):
+        assert _error(_mfa(env, token, method, code)) == "invalid_mfa_token", method
+    assert env["kv"].get(_mfa_key(token)) is None
+
+    # The fifth attempt may still be the right one, and the dead token spent no code.
+    _next_step(env)
+    token = _mfa_token(env)
+    for method, code in wrong[:4]:
+        assert _error(_mfa(env, token, method, code)) == "invalid_mfa_code"
+    assert _mfa(env, token, "totp", _totp(env, secret)).status_code == 200
+    assert _authenticators(env, person["auth"])["recovery_codes_left"] == 10
+
+
+def test_mfa_store_down_is_503(env):
+    kv = env["kv"]
+    person = _person(env)
+    secret = _with_totp(env, person)["secret"]
+    _next_step(env)
+    token = _mfa_token(env)
+    for down in ("reads_down", "writes_down"):
+        setattr(kv, down, True)
+        resp = _mfa(env, token, "totp", _totp(env, secret))
+        assert (resp.status_code, _error(resp)) == (503, "mfa_store_unavailable"), down
+        setattr(kv, down, False)
+    assert _mfa(env, token, "totp", _totp(env, secret)).status_code == 200  # nothing was counted or spent
+
+
+# Recovery codes
+
+
+def test_recovery_code_as_second_factor_works_once(env):
+    person = _person(env)
+    sub = person["identity_id"]
+    resp = env["client"].post("/v1/auth/recovery-codes", headers=person["auth"])
+    assert resp.status_code == 201, resp.text
+    assert resp.headers["cache-control"] == "no-store" and set(resp.json()) == {"codes"}
+    codes = resp.json()["codes"]
+    assert len(set(codes)) == 10
+    assert all(re.fullmatch(r"[A-Z2-7]{5}-[A-Z2-7]{5}", code) for code in codes)  # 50 bits each, base32
+    # Only their HMACs are kept, with authentication's own derived key; they are usable at once.
+    rows = _rows(env, "select type, name, code_hash, secret_enc, confirmed_at is not null as usable, revoked_at"
+                      " from authenticators")
+    assert sorted(r.pop("code_hash") for r in rows) == sorted(_recovery_hash(env, sub, code) for code in codes)
+    assert rows == [{"type": "recovery_code", "name": None, "secret_enc": None, "usable": True,
+                     "revoked_at": None}] * 10
+    stored = json.dumps(_rows(env, "select * from authenticators"), default=str)
+    assert not any(code in stored or code.replace("-", "") in stored for code in codes)
+    assert _authenticators(env, person["auth"])["recovery_codes_left"] == 10
+
+    secret = _with_totp(env, person)["secret"]
+    _next_step(env)
+    token = _mfa_token(env)
+    resp = _mfa(env, token, "recovery_code", f"  {codes[0].lower()} ")  # case and spaces do not matter
+    assert resp.status_code == 200, resp.text
+    assert _claims(resp.json()["access_token"])["amr"] == ["otp", "recovery_code", "mfa"]
+    [used] = _rows(env, "select revoked_at is not null as spent, last_used_at is not null as used"
+                        " from authenticators where code_hash = :h", h=_recovery_hash(env, sub, codes[0]))
+    assert used == {"spent": True, "used": True}
+
+    _next_step(env)
+    token = _mfa_token(env)
+    other = _person(env, OTHER_EMAIL)
+    theirs = _recovery_codes(env, other["auth"])
+    for method, code in (("recovery_code", codes[0]), ("recovery_code", theirs[0]), ("totp", codes[1]),
+                         ("recovery_code", _totp(env, secret))):
+        assert _error(_mfa(env, token, method, code)) == "invalid_mfa_code", (method, code)
+    assert _mfa(env, token, "recovery_code", codes[1].replace("-", " ").lower()).status_code == 200
+    assert _authenticators(env, person["auth"])["recovery_codes_left"] == 8
+    assert _authenticators(env, other["auth"])["recovery_codes_left"] == 10
+
+
+def test_regenerating_recovery_codes_revokes_old_set(env):
+    person = _person(env)
+    sub = person["identity_id"]
+    first = _recovery_codes(env, person["auth"])
+    second = _recovery_codes(env, person["auth"])
+    assert not set(first) & set(second)
+    rows = _rows(env, "select code_hash, revoked_at from authenticators where type = 'recovery_code'")
+    assert len(rows) == 20
+    assert {r["code_hash"] for r in rows if r["revoked_at"] is None} == {_recovery_hash(env, sub, c) for c in second}
+    assert _authenticators(env, person["auth"])["recovery_codes_left"] == 10
+
+    _with_totp(env, person)
+    _next_step(env)
+    token = _mfa_token(env)
+    for code in (first[0], first[9]):
+        assert _error(_mfa(env, token, "recovery_code", code)) == "invalid_mfa_code"
+    assert _mfa(env, token, "recovery_code", second[0]).status_code == 200
+
+    # Regenerating revokes every code left, and only the new set works.
+    third = _recovery_codes(env, _mfa_session(env, person)["auth"])
+    assert _rows(env, "select count(*) as n from authenticators where type = 'recovery_code' and revoked_at is null"
+                 ) == [{"n": 10}]
+    _next_step(env)
+    token = _mfa_token(env)
+    assert _error(_mfa(env, token, "recovery_code", second[1])) == "invalid_mfa_code"
+    assert _mfa(env, token, "recovery_code", third[0]).status_code == 200
+    assert _authenticators(env, person["auth"])["recovery_codes_left"] == 9
+
+
+# Who may change a factor
+
+
+def test_factor_management_requires_mfa_once_a_second_factor_exists(env):
+    c = env["client"]
+    a = _person(env)
+    one = a["auth"]  # a session from one factor alone
+
+    # Before there is a second factor, one factor may manage them all.
+    _recovery_codes(env, one)
+    pending = _enroll(env, one)
+    assert c.delete(f"/v1/auth/authenticators/{pending['authenticator_id']}", headers=one).status_code == 204
+    totp = _with_totp(env, a)
+
+    # From then on, every change needs a multi-factor session.
+    mfa = _mfa_session(env, a)["auth"]
+    options = c.post("/v1/auth/passkeys/register/options", headers=mfa).json()
+    credential = SoftAuthenticator(RP_ID, ORIGIN).create(options)
+    factors = "select id, type, revoked_at, confirmed_at, last_used_step from authenticators order by id"
+    before = _rows(env, factors)
+    for method, path, body in (
+            ("POST", "/v1/auth/totp/enroll", None),
+            ("POST", "/v1/auth/totp/confirm", {"code": _totp(env, totp["secret"], 1)}),
+            ("DELETE", f"/v1/auth/authenticators/{totp['authenticator_id']}", None),
+            ("DELETE", f"/v1/auth/authenticators/{new_id('atr')}", None),
+            ("POST", "/v1/auth/recovery-codes", None),
+            ("POST", "/v1/auth/passkeys/register/options", None),
+            ("POST", "/v1/auth/passkeys/register/verify", {"credential": credential})):
+        resp = c.request(method, path, headers=one, json=body)
+        assert (resp.status_code, _error(resp)) == (403, "mfa_required"), (method, path)
+    assert _rows(env, factors) == before
+    assert _authenticators(env, one)["recovery_codes_left"] == 10
+
+    # With MFA, all of them. A confirmed TOTP is replaced only once its replacement is confirmed.
+    resp = c.post("/v1/auth/passkeys/register/verify", headers=mfa, json={"credential": credential})
+    assert resp.status_code == 201, resp.text  # the refused request did not use up the challenge
+    passkey_id = resp.json()["authenticator_id"]
+    replacement = _enroll(env, mfa)
+    _next_step(env)
+    token = _mfa_token(env)
+    assert _mfa(env, token, "totp", _totp(env, totp["secret"])).status_code == 200  # the old one still works
+    assert _confirm(env, mfa, _totp(env, replacement["secret"])).status_code == 200
+    assert _rows(env, "select id from authenticators where type = 'totp' and revoked_at is null") == [
+        {"id": replacement["authenticator_id"]}]
+    _next_step(env)
+    token = _mfa_token(env)
+    assert _error(_mfa(env, token, "totp", _totp(env, totp["secret"]))) == "invalid_mfa_code"
+    assert _mfa(env, token, "totp", _totp(env, replacement["secret"])).status_code == 200
+    _recovery_codes(env, mfa)
+    for atr in (passkey_id, replacement["authenticator_id"]):
+        assert c.delete(f"/v1/auth/authenticators/{atr}", headers=mfa).status_code == 204
+    _enroll(env, one)  # no second factor is left: one factor may manage them again
+
+    # A passkey is a second factor too.
+    b = _person(env, OTHER_EMAIL)
+    one = b["auth"]
+    resp = _register_passkey(env, one, SoftAuthenticator(RP_ID, ORIGIN))
+    assert resp.status_code == 201, resp.text
+    passkey_id = resp.json()["authenticator_id"]
+    for method, path in (("POST", "/v1/auth/totp/enroll"), ("POST", "/v1/auth/recovery-codes"),
+                         ("POST", "/v1/auth/passkeys/register/options"),
+                         ("DELETE", f"/v1/auth/authenticators/{passkey_id}")):
+        resp = c.request(method, path, headers=one)
+        assert (resp.status_code, _error(resp)) == (403, "mfa_required"), (method, path)
+    by_passkey = _mfa_session(env, b, amr=("passkey", "mfa"))["auth"]
+    _enroll(env, by_passkey)
+    assert c.delete(f"/v1/auth/authenticators/{passkey_id}", headers=by_passkey).status_code == 204
+
+
+def test_deleting_totp_turns_off_the_mfa_step(env):
+    c = env["client"]
+    person = _person(env)
+    totp = _with_totp(env, person)
+    other = _person(env, OTHER_EMAIL)
+    theirs = _with_totp(env, other)
+    mfa = _mfa_session(env, person)["auth"]
+    _recovery_codes(env, mfa)
+    [recovery_code_id, *_] = [r["id"] for r in _rows(env, "select id from authenticators where type = 'recovery_code'")]
+    _next_step(env)
+    outstanding = _mfa_token(env)
+
+    # Only one's own TOTP or passkey can be removed: recovery codes go only as a set, by regenerating them.
+    for atr in (theirs["authenticator_id"], recovery_code_id, new_id("atr"), "not-an-id", new_id("ses")):
+        resp = c.delete(f"/v1/auth/authenticators/{atr}", headers=mfa)
+        assert (resp.status_code, _error(resp)) == (404, "not_found"), atr
+    assert c.delete(f"/v1/auth/authenticators/{totp['authenticator_id']}", headers=mfa).status_code == 204
+    assert _rows(env, "select revoked_at is not null as removed from authenticators where id = :id",
+                 id=totp["authenticator_id"]) == [{"removed": True}]
+    assert _authenticators(env, mfa)["totp"] == NOT_ENABLED
+    resp = c.delete(f"/v1/auth/authenticators/{totp['authenticator_id']}", headers=mfa)
+    assert (resp.status_code, _error(resp)) == (404, "not_found")
+
+    # A step begun before is not completed by the removed TOTP; a new sign-in asks for no step.
+    assert _error(_mfa(env, outstanding, "totp", _totp(env, totp["secret"]))) == "invalid_mfa_code"
+    _next_step(env)
+    resp = _sign_in(env)
+    assert resp.status_code == 200, resp.text
+    assert _claims(resp.json()["access_token"])["amr"] == ["otp"]
+    token = _mfa_token(env, OTHER_EMAIL)  # theirs is untouched
+    assert _mfa(env, token, "totp", _totp(env, theirs["secret"])).status_code == 200
+
+
+# Concurrency
+
+
+class GatedKV:
+    """Holds every reader of an MFA token's record until all the racers have read it."""
+
+    RECORD = re.compile(r"mfa:[0-9a-f]{64}")
+
+    def __init__(self, inner):
+        self.inner = inner
+        self.barrier: threading.Barrier | None = None
+
+    def get(self, key):
+        value = self.inner.get(key)
+        if self.barrier is not None and self.RECORD.fullmatch(key):
+            self.barrier.wait(10)
+        return value
+
+    def __getattr__(self, name):
+        return getattr(self.inner, name)
+
+
+@pytest.fixture(params=["memory", "redis"])
+def race(request, env, tmp_path):
+    """The app on the in-memory KV, or on a private redis-server, with every MFA record read gated."""
+    server = TempRedis.start(tmp_path / "redis") if request.param == "redis" else None
+    kv = GatedKV(RedisKV(server.url, prefix="aalai:authentication:") if server else MemoryKV())
+    app = build_app(env["settings"], kv=kv, clock=env["clock"], identity=env["identity"])
+    yield kv, app
+    if server:
+        server.stop()
+
+
+def _race(kv, app, calls) -> list:
+    results, lock = [], threading.Lock()
+
+    def run(call):
+        resp = call(TestClient(app, raise_server_exceptions=False))
+        with lock:
+            results.append(resp)
+
+    kv.barrier = threading.Barrier(len(calls))
+    threads = [threading.Thread(target=run, args=(call,)) for call in calls]
+    for t in threads:
+        t.start()
+    for t in threads:
+        t.join(20)
+    kv.barrier = None
+    return results
+
+
+def test_concurrent_mfa_verify_issues_once(env, race):
+    kv, app = race
+    client, racers = TestClient(app, raise_server_exceptions=False), 10
+    person = _person(env)
+    codes = _recovery_codes(env, person["auth"])
+    secret = _with_totp(env, person)["secret"]
+
+    # Racers with the one right TOTP code: one session.
+    _next_step(env)
+    token, code = _mfa_token(env, client=client), _totp(env, secret)
+    results = _race(kv, app, [lambda c: _mfa(env, token, "totp", code, client=c)] * racers)
+    assert sorted(r.status_code for r in results) == [200] + [400] * (racers - 1), [r.text for r in results]
+
+    # Racers each with another right recovery code: one session, and only the winner's code is spent.
+    _next_step(env)
+    token = _mfa_token(env, client=client)
+    results = _race(kv, app, [lambda c, code=code: _mfa(env, token, "recovery_code", code, client=c)
+                              for code in codes])
+    assert sorted(r.status_code for r in results) == [200] + [400] * (racers - 1), [r.text for r in results]
+    assert {_error(r) for r in results if r.status_code == 400} <= {"invalid_mfa_token"}
+    assert _authenticators(env, person["auth"])["recovery_codes_left"] == 9
+
+    # Parallel guesses have five tries between them.
+    _next_step(env)
+    token = _mfa_token(env, client=client)
+    guess = _wrong(_totp(env, secret))
+    results = _race(kv, app, [lambda c: _mfa(env, token, "totp", guess, client=c)] * racers)
+    assert sorted(_error(r) for r in results) == ["invalid_mfa_code"] * 5 + ["invalid_mfa_token"] * 5
+    assert _error(_mfa(env, token, "totp", _totp(env, secret), client=client)) == "invalid_mfa_token"
+    assert len(_rows(env, "select 1 from sessions where 'mfa' = any(amr) and identity_id = :i",
+                     i=person["identity_id"])) == 2
+
+
+# PLATFORM routes, and the records kept
+
+
+def _probe(env, pg, *, admin: str) -> TestClient:
+    """Another AALAI service with a PLATFORM route: it checks tokens as every service does."""
+    router = APIRouter()
+
+    @router.get("/v1/probe/platform")
+    def platform(ctx: RequestContext = access(AccessClass.PLATFORM, "platform.probe.read")):
+        return {"sub": ctx.principal.sub, "amr": ctx.principal.amr}
+
+    url = pg.create_database()
+    apply_migrations(url, [])
+    settings = ServiceSettings(service_name="probe", port=0, env="test", database_url=url, keys_dir=env["keys"],
+                               services_file=env["settings"].services_file, auth_issuer=env["settings"].auth_issuer)
+    auth = env["client"]
+    verifier = TokenVerifier(settings.auth_issuer, "aalai-platform",
+                             JwksCache(lambda: auth.get("/.well-known/jwks.json").json()), SessionRevocations(env["kv"]))
+    app = create_service(settings, title="Probe", routers=[router], verifier=verifier, kv=MemoryKV(),
+                         authz=StaticAuthz({(admin, None): {"platform.probe.read"}}))
+    return TestClient(app, raise_server_exceptions=False)
+
+
+def test_mfa_token_gives_access_to_platform_route(env, pg):
+    person = _person(env)
+    sub = person["identity_id"]
+    probe = _probe(env, pg, admin=sub)
+    resp = probe.get("/v1/probe/platform", headers=person["auth"])  # signed in with a code alone
+    assert (resp.status_code, _error(resp)) == (403, "mfa_required")
+
+    secret = _with_totp(env, person)["secret"]
+    _next_step(env)
+    token = _mfa_token(env)
+    assert probe.get("/v1/probe/platform", headers=_bearer(token)).status_code == 401  # no access token
+    done = _mfa(env, token, "totp", _totp(env, secret))
+    assert done.status_code == 200, done.text
+    resp = probe.get("/v1/probe/platform", headers=_bearer(done.json()["access_token"]))
+    assert resp.status_code == 200, resp.text
+    assert resp.json() == {"sub": sub, "amr": ["otp", "totp", "mfa"]}
+    resp = probe.get("/v1/probe/platform", headers=env["sign_in"](amr=MFA_AMR)["auth"])
+    assert (resp.status_code, _error(resp)) == (403, "forbidden")  # MFA is no permission: the role decides
+
+
+def _contains_code(haystack: str, code: str) -> bool:
+    return re.search(rf"(?<![0-9]){code}(?![0-9])", haystack) is not None
+
+
+def test_mfa_actions_audited(env, caplog):
+    caplog.set_level(logging.DEBUG)
+    c = env["client"]
+    person = _person(env)
+    sub = person["identity_id"]
+    enrolled = _enroll(env, person["auth"])
+    atr, secret = enrolled["authenticator_id"], enrolled["secret"]
+    confirmed_with = _totp(env, secret)
+    assert _confirm(env, person["auth"], confirmed_with).status_code == 200
+    mfa = _mfa_session(env, person)["auth"]
+    codes = _recovery_codes(env, mfa)
+    _next_step(env)
+    token = _mfa_token(env, headers=PHONE)
+    wrong = _wrong(_totp(env, secret))
+    assert _error(_mfa(env, token, "totp", wrong, headers=PHONE)) == "invalid_mfa_code"
+    done = _mfa(env, token, "recovery_code", codes[0], headers=PHONE).json()
+    assert _error(_mfa(env, "not-a-token", "recovery_code", codes[1], headers=PHONE)) == "invalid_mfa_token"
+    assert c.delete(f"/v1/auth/authenticators/{atr}", headers=mfa).status_code == 204
+
+    [first_code] = _rows(env, "select id from authenticators where code_hash = :h",
+                         h=_recovery_hash(env, sub, codes[0]))
+    assert _audits(env, "auth.totp.enrolled") == [(sub, "user", "authenticator", atr, "success", None, {})]
+    assert _audits(env, "auth.totp.confirmed") == [(sub, "user", "authenticator", atr, "success", None, {})]
+    assert _audits(env, "auth.totp.deleted") == [(sub, "user", "authenticator", atr, "success", None, {})]
+    assert _audits(env, "auth.recovery_codes.generated") == [
+        (sub, "user", "authenticator", first_code["id"], "success", None, {"count": 10})]
+    failed = _audits(env, "auth.mfa.failed")
+    assert is_valid_id(failed[0][3], "mfc")  # the challenge's own id, never the token
+    assert failed == [
+        (None, "anonymous", "mfa_challenge", failed[0][3], "denied", "invalid_mfa_code", {"method": "totp"}),
+        (None, "anonymous", "mfa_challenge", None, "denied", "invalid_mfa_token", {"method": "recovery_code"})]
+    assert _audits(env, "auth.mfa.succeeded") == [
+        (sub, "user", "session", done["session_id"], "success", None, {"method": "recovery_code"})]
+    assert _audits(env, "auth.login.succeeded") == [
+        (sub, "user", "session", done["session_id"], "success", None, {"method": "otp"})]
+    device_id = env["identity"].devices[done["device_token"]]["device_id"]
+    phone = {"ip": CLIENT_IP, "user_agent": CLIENT_UA}
+    assert _logins(env) == [
+        {"identity_id": sub, "method": "otp", "result": "mfa_required", "reason": None, "device_id": None, **phone},
+        {"identity_id": sub, "method": "totp", "result": "failure", "reason": "invalid_mfa_code",
+         "device_id": None, **phone},
+        {"identity_id": sub, "method": "otp", "result": "success", "reason": None, "device_id": device_id, **phone},
+        {"identity_id": None, "method": "recovery_code", "result": "failure", "reason": "invalid_mfa_token",
+         "device_id": None, **phone}]
+
+    # No secret, code or token anywhere it could leak.
+    outbox = json.dumps(_rows(env, "select type, subject, data from event_outbox"), default=str)
+    logins = json.dumps(_rows(env, "select * from login_events"), default=str)
+    secrets = [secret, enrolled["otpauth_uri"], token, done["refresh_token"], *codes,
+               *(code.replace("-", "") for code in codes)]
+    for where in (outbox, logins, caplog.text):
+        for value in secrets:
+            assert value not in where
+        for code in (confirmed_with, wrong):
+            assert not _contains_code(where, code)
+    for record in _events(env, "audit.recorded"):
+        assert record["resource_id"] is None or record["resource_id"][:4] in ("atr_", "mfc_", "otp_", "ses_")
+        assert sub not in json.dumps(record["details"])

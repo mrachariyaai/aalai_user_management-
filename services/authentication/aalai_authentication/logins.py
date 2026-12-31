@@ -28,8 +28,12 @@ def direct_user(ctx: RequestContext = access(AccessClass.SELF)) -> RequestContex
 
 def signed_in(request: Request, ctx: RequestContext, *, identity_id: str, amr: list[str], method: str,
               device: DeviceInfo | None, delivery: str, action: str, warn_new_device: bool,
-              extra: dict | None = None, status_code: int = 200) -> JSONResponse:
-    """A session for someone who has proved who they are by ``method``, on the device they are using."""
+              extra: dict | None = None, status_code: int = 200, step_up: str | None = None) -> JSONResponse:
+    """A session for someone who has proved who they are by ``method``, on the device they are using.
+
+    ``step_up`` is the second factor that completed the sign-in, if one was asked for: audited as
+    ``auth.mfa.succeeded`` on the session.
+    """
     state = request.app.state
     touched = state.identity.touch_device(identity_id, (device or DeviceInfo()).with_user_agent(ctx.user_agent))
     now, kind = utc(state.clock), identity_kind(identity_id)
@@ -40,6 +44,9 @@ def signed_in(request: Request, ctx: RequestContext, *, identity_id: str, amr: l
         ctx.principal = Principal(sub=identity_id, kind=kind, sid=session_id, amr=amr)  # the audited actor
         record_login(uow, identity_id=identity_id, method=method, result="success", device_id=touched["device_id"],
                      now=now)
+        if step_up is not None:
+            uow.audit("auth.mfa.succeeded", resource_type="session", resource_id=session_id,
+                      details={"method": step_up})
         uow.audit(action, resource_type="session", resource_id=session_id, details={"method": method})
         if warn_new_device and touched["new"]:
             uow.emit("security.detected", {"kind": "new_device_login", "severity": "low", "session_id": session_id})

@@ -14,6 +14,7 @@ const person = { accessToken: null, refreshToken: null, aalaiId: null };
 const CONSOLE_DEVICE = { name: "AALAI Dev Console", platform: "web" };
 let consoleDeviceToken = null; // given at the first sign-in, so later ones come from a known device
 let registrationToken = null;
+let mfaToken = null; // between a code that asked for a second factor and the answer to it
 
 const $ = (id) => document.getElementById(id);
 
@@ -37,6 +38,7 @@ function parsedJson(text, name) {
 
 // A call of the signed-in person: through the gateway, with their access token.
 const mine = (method, path, body) => ({ target: "gateway", method, path, body, bearer: true });
+const errorCode = (body) => (body && typeof body === "object" && body.error ? body.error.code : null);
 
 // Each form's data-call names one of these: form values -> the request to make.
 const CALLS = {
@@ -123,6 +125,19 @@ const CALLS = {
   logout: () => ({ ...mine("POST", "/v1/auth/logout"), remember: () => signedOut() }),
   myAuthenticators: () => mine("GET", "/v1/auth/authenticators"),
   deletePasskey: (f) => mine("DELETE", `/v1/auth/authenticators/${segment(f.id)}`),
+  enrollTotp: () => ({
+    ...mine("POST", "/v1/auth/totp/enroll"),
+    remember: (reply) => {
+      $("totp-secret").textContent = reply.secret;
+      $("totp-uri").textContent = reply.otpauth_uri;
+    },
+  }),
+  confirmTotp: (f) => mine("POST", "/v1/auth/totp/confirm", { code: f.code.trim() }),
+  recoveryCodes: () => ({
+    ...mine("POST", "/v1/auth/recovery-codes"),
+    remember: (reply) => { $("recovery-codes").textContent = reply.codes.join("\n"); },
+  }),
+  removeTotp: (f) => mine("DELETE", `/v1/auth/authenticators/${segment(f.id)}`),
   raw: (f) => {
     let body = null;
     if (f.body.trim()) {
@@ -168,6 +183,10 @@ async function makeCall(request) {
     if (resp.ok) {
       entry.status = data.status;
       entry.summary = `${data.status} from ${target} in ${data.elapsed_ms} ms`;
+      if (data.status === 403 && errorCode(data.body) === "mfa_required") {
+        entry.summary += ": mfa_required. This needs a multi-factor session: sign in again with a passkey, or with"
+          + " a code and then a TOTP or recovery code";
+      }
       entry.body = data.body;
       reply = { status: data.status, body: data.body };
       if (data.status < 300 && request.remember) request.remember(data.body);
@@ -318,6 +337,11 @@ function renderPerson() {
   });
 }
 
+function endMfaStep() {
+  mfaToken = null;
+  $("mfa-verify-form").hidden = true;
+}
+
 function signedIn(tokens, aalaiId) {
   person.accessToken = tokens.access_token;
   person.refreshToken = tokens.refresh_token;
@@ -325,11 +349,13 @@ function signedIn(tokens, aalaiId) {
   if (tokens.device_token) consoleDeviceToken = tokens.device_token;
   registrationToken = null;
   $("register-form").hidden = true;
+  endMfaStep();
   renderPerson();
 }
 
 function signedOut() {
   person.accessToken = person.refreshToken = person.aalaiId = null;
+  for (const id of ["totp-secret", "totp-uri", "recovery-codes"]) $(id).textContent = "";
   renderPerson();
 }
 
@@ -355,9 +381,24 @@ async function verifyCode(otpId, code) {
   if (reply.body.status === "registration_required") {
     registrationToken = reply.body.registration_token;
     $("register-form").hidden = false;
+  } else if (reply.body.status === "mfa_required") {
+    mfaToken = reply.body.mfa_token;
+    $("mfa-verify-form").hidden = false;
   } else {
     signedIn(reply.body);
   }
+}
+
+// The device and the refresh delivery are those of the code's verify: the MFA token carries them.
+async function verifySecondFactor(method, code) {
+  if (!mfaToken) {
+    show("Not sent", "Verify a code first (step 3)");
+    return;
+  }
+  const reply = await makeCall(edge("/v1/auth/mfa/verify", { mfa_token: mfaToken, method, code }));
+  if (reply && reply.status === 200) signedIn(reply.body);
+  // The step has ended (expired, used up, or the account cannot sign in): it starts again with a new code.
+  else if (reply && ["invalid_mfa_token", "account_unavailable"].includes(errorCode(reply.body))) endMfaStep();
 }
 
 async function register(acceptTerms) {
@@ -406,6 +447,7 @@ function setUpSignIn() {
   });
   onSubmit("otp-verify-form", (fields) => verifyCode(fields.otp_id.value.trim(), fields.code.value.trim()));
   onSubmit("register-form", (fields) => register(fields.accept_terms.checked));
+  onSubmit("mfa-verify-form", (fields) => verifySecondFactor(fields.method.value, fields.code.value.trim()));
   $("refresh-session").addEventListener("click", refreshTokens);
   $("sign-out").addEventListener("click", signOut);
 

@@ -24,6 +24,8 @@ CLIENT_IP, CLIENT_UA = "203.0.113.7", "TestPhone/1.0"
 PHONE = {"X-Forwarded-For": CLIENT_IP, "User-Agent": CLIENT_UA}
 TOKEN_FIELDS = {"access_token", "token_type", "expires_in", "session_id", "refresh_token"}
 INVALID = ("passkey_invalid", "The passkey could not be verified", {})
+# Once a person holds a passkey, only a multi-factor session changes their factors (test_mfa.py).
+MULTI_FACTOR = ("passkey", "mfa")
 LOGIN_FIELDS = "identity_id, method, result, reason, device_id, ip, user_agent"
 
 
@@ -82,6 +84,11 @@ def _register(env, person, authenticator, *, client=None, headers=None, name=Non
     credential = authenticator.create(_registration_options(env, person["auth"], client), **create)
     return _register_credential(env, person, credential, client=client, headers=headers,
                                 **({"name": name} if name is not None else {}))
+
+
+def _multi_factor(env, person: dict) -> dict:
+    """Another session of ``person``, signed in with a passkey."""
+    return env["sign_in"](person["identity_id"], amr=MULTI_FACTOR)
 
 
 def _passkey(env, person=None) -> tuple[dict, SoftAuthenticator]:
@@ -153,7 +160,7 @@ def test_register_and_login_with_passkey_amr_includes_mfa(env):
     assert row == {"id": authenticator_id, "identity_id": person, "type": "passkey", "name": "Laptop",
                    "credential_id": unb64url(credential["rawId"]), "sign_count": 0,
                    "transports": ["internal", "hybrid"], "confirmed": True, "revoked_at": None}
-    again = _registration_options(env, s["auth"])
+    again = _registration_options(env, _multi_factor(env, s)["auth"])
     assert again["excludeCredentials"] == [{"id": credential["rawId"], "type": "public-key",
                                             "transports": ["internal", "hybrid"]}]
     assert again["challenge"] != options["challenge"]
@@ -179,7 +186,8 @@ def test_register_and_login_with_passkey_amr_includes_mfa(env):
     listed = env["client"].get("/v1/auth/authenticators", headers=_bearer(body["access_token"]))
     assert listed.status_code == 200, listed.text
     [passkey] = listed.json()["passkeys"]
-    assert listed.json() == {"passkeys": [passkey], "totp": {"enabled": False}, "recovery_codes_left": 0}
+    assert listed.json() == {"passkeys": [passkey], "totp": {"enabled": False, "id": None, "confirmed_at": None},
+                             "recovery_codes_left": 0}
     assert (passkey["id"], passkey["name"], passkey["transports"]) == (authenticator_id, "Laptop",
                                                                        ["internal", "hybrid"])
     assert datetime.fromisoformat(passkey["last_used_at"]) == used["last_used_at"]
@@ -204,7 +212,7 @@ def test_login_options_reveal_no_accounts(env):
 
     before = c.post("/v1/auth/passkeys/login/options")
     person, _ = _passkey(env)
-    _passkey(env, person)
+    _passkey(env, _multi_factor(env, person))
     env["identity"].down = True  # login options never ask identity, so cannot answer differently
     after = c.post("/v1/auth/passkeys/login/options")
     naming = c.post("/v1/auth/passkeys/login/options", json={"identifier": "user@example.com",
@@ -233,7 +241,7 @@ def test_wrong_origin_and_wrong_rp_id_rejected(env):
     assert _rows(env, "select 1 from authenticators") == []
     assert _register(env, s, SoftAuthenticator(RP_ID, ORIGIN), headers=forged).status_code == 201
 
-    person, authenticator = _passkey(env, s)
+    person, authenticator = _passkey(env, _multi_factor(env, s))
     for get in ({"origin": ELSEWHERE}, {"origin": "https://localhost:3100"}, {"rp_id": "evil.example"},
                 {"rp_id": "localhost.evil.example"}):
         assert _refusal(_login(env, authenticator, **get)) == (401, *INVALID), get
@@ -280,7 +288,7 @@ def _race(app, calls) -> list:
 
 
 def test_challenge_is_single_use(env):
-    s = env["sign_in"]()  # minted before the clock moves: the verifier checks iat in real time
+    s = env["sign_in"](amr=MULTI_FACTOR)  # minted before the clock moves: the verifier checks iat in real time
     # A passkey without a counter (always 0): only the challenge stops a replayed assertion.
     person, authenticator = _passkey(env, s)
     challenge_id, options = _login_options(env)
@@ -391,7 +399,7 @@ def test_user_verification_required(env):
 
 
 def test_delete_passkey_then_login_fails(env):
-    person, laptop = _passkey(env)
+    person, laptop = _passkey(env, env["sign_in"](amr=MULTI_FACTOR))
     phone = SoftAuthenticator(RP_ID, ORIGIN)
     assert _register(env, person, phone, name="Phone").status_code == 201
     other, others = _passkey(env)
@@ -419,7 +427,7 @@ def test_delete_passkey_then_login_fails(env):
 
 def test_registration_is_for_the_person_only_and_the_name_is_checked(env):
     c = env["client"]
-    s = env["sign_in"]()
+    s = env["sign_in"](amr=MULTI_FACTOR)
     agent = env["sign_in"](new_id("agt"))
     delegated = env["app"].state.issuer.access_token(sub=s["identity_id"], kind="user", sid=s["session_id"],
                                                      act=new_id("agt"))
@@ -448,7 +456,7 @@ def test_registration_is_for_the_person_only_and_the_name_is_checked(env):
 
 def test_passkey_actions_audited_and_login_event_written(env, caplog):
     caplog.set_level(logging.DEBUG)
-    s = env["sign_in"]()
+    s = env["sign_in"](amr=MULTI_FACTOR)
     person = s["identity_id"]
     authenticator = SoftAuthenticator(RP_ID, ORIGIN)
     authenticator_id = _register(env, s, authenticator).json()["authenticator_id"]
@@ -536,7 +544,7 @@ def test_non_active_identity_refused_after_valid_passkey(env):
 
 def test_passkey_store_down_is_503(env):
     kv = env["kv"]
-    person, authenticator = _passkey(env)
+    person, authenticator = _passkey(env, env["sign_in"](amr=MULTI_FACTOR))
     challenge_id, options = _login_options(env)
     assertion = authenticator.get(options)
     credential = SoftAuthenticator(RP_ID, ORIGIN).create(_registration_options(env, person["auth"]))
@@ -577,7 +585,7 @@ def test_console_origin_admitted_only_in_dev(env):
         app = build_app(env["settings"].model_copy(update={"env": name}), kv=MemoryKV(), clock=env["clock"],
                         identity=env["identity"], otp_sender=sender)
         client = TestClient(app, raise_server_exceptions=False)
-        s = env["sign_in"]()
+        s = env["sign_in"](amr=MULTI_FACTOR)
         portal = SoftAuthenticator(RP_ID, ORIGIN)
         assert _register(env, s, portal, client=client).status_code == 201
         console = _register(env, s, SoftAuthenticator(RP_ID, CONSOLE_ORIGIN), client=client)
