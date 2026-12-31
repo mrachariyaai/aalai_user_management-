@@ -8,8 +8,14 @@ entry. A right code works only for the request that first marks it used (``setnx
 verifies sign in once.
 
 Every destination is keyed by the blind index of its normalized spelling, so all spellings of
-one number or address share its limits: 5 sends per 15 minutes and 30 s between sends. A client IP
-may ask for 30 codes an hour. Windows are fixed and aligned to the clock, as the gateway's are.
+one number or address share its limits. They are counted per destination and client IP, so that
+one IP cannot take every code a destination may have and keep its owner from signing in: 5 sends
+per 15 minutes and 30 s between sends. Every IP together may have 30 codes an hour for one
+destination: the next is refused as any limit is (429 ``rate_limited``), and the first refused
+raises ``security.detected`` ``otp_flood`` (high) once that hour, naming nobody. A client IP may ask
+for 30 codes an hour. Windows are fixed and aligned to the clock, as the gateway's are. A send is
+counted against each limit only once those before it let it through, and against the cross-IP cap
+last: refused sends never use up a destination's hour.
 
 Wrong codes lock out the client, not the destination, so nobody can lock a person out of their own
 account: 10 failed codes for one destination from one client IP in an hour lock that IP out of
@@ -48,8 +54,10 @@ INDEX_KEY_LABEL = "authentication:otp-index:v1"  # blind index that keys every p
 
 CODE_DIGITS = 6
 RESEND_AFTER_S = 30
-DESTINATION_SENDS, DESTINATION_WINDOW_S = 5, 900
+DESTINATION_SENDS, DESTINATION_WINDOW_S = 5, 900  # for one destination from one client IP
+DESTINATION_CAP, DESTINATION_CAP_WINDOW_S = 30, 3600  # for one destination from every IP together
 IP_SENDS, IP_WINDOW_S = 30, 3600
+FLOOD_ALARM = {"kind": "otp_flood", "severity": "high"}
 LOCK_AFTER_FAILURES, FAILURE_WINDOW_S, LOCK_S = 10, 3600, 900
 REGISTRATION_TTL_S = 600
 REGISTRATION_TOKEN_BYTES = 32
@@ -88,9 +96,17 @@ class OtpLocked(RateLimited):
         self.alarm = alarm
 
 
-def _rate_limited(retry_after: int) -> RateLimited:
-    return RateLimited("rate_limited", "Too many codes asked for; try again later",
-                       details={"retry_after": retry_after})
+class SendLimited(RateLimited):
+    """Too many codes asked for. ``alarm``: this refusal is the one that raises the destination's flood alarm."""
+
+    def __init__(self, retry_after: int, *, alarm: bool = False):
+        super().__init__("rate_limited", "Too many codes asked for; try again later",
+                         details={"retry_after": retry_after})
+        self.alarm = alarm
+
+
+def _rate_limited(retry_after: int, *, alarm: bool = False) -> SendLimited:
+    return SendLimited(retry_after, alarm=alarm)
 
 
 def _invalid_registration_token() -> AalaiError:
@@ -181,18 +197,26 @@ class OtpLimits:
             raise OtpLocked(wait)
 
     def check_send(self, index: str, ip: str | None) -> None:
-        """Count a send; 429 ``otp_locked`` or ``rate_limited`` (with ``retry_after``) if it may not go."""
+        """Count a send; 429 ``otp_locked`` or ``rate_limited`` (``SendLimited``, with ``retry_after``) if it
+        may not go. The refusal that first finds the destination's cross-IP cap reached has ``alarm`` set."""
         self.check_lock(index, ip)
         now = self.clock()
+        client = self._client(ip)
         window, retry = _window(now, IP_WINDOW_S)
-        if self.kv.incr(f"otp-ip:{self._client(ip)}:sends:{window}", IP_WINDOW_S + 1) > IP_SENDS:
+        if self.kv.incr(f"otp-ip:{client}:sends:{window}", IP_WINDOW_S + 1) > IP_SENDS:
             raise _rate_limited(retry)
-        wait = _hold(self.kv, f"otp-dest:{index}:cooldown", RESEND_AFTER_S, now)
+        # The destination's own limits, for this IP: another IP's sends never use them up.
+        wait = _hold(self.kv, f"otp-dest:{index}:ip:{client}:cooldown", RESEND_AFTER_S, now)
         if wait:
             raise _rate_limited(wait)
         window, retry = _window(now, DESTINATION_WINDOW_S)
-        if self.kv.incr(f"otp-dest:{index}:sends:{window}", DESTINATION_WINDOW_S + 1) > DESTINATION_SENDS:
+        if self.kv.incr(f"otp-dest:{index}:ip:{client}:sends:{window}", DESTINATION_WINDOW_S + 1) > DESTINATION_SENDS:
             raise _rate_limited(retry)
+        # And every IP together: many IPs could otherwise send a destination codes without end.
+        window, retry = _window(now, DESTINATION_CAP_WINDOW_S)
+        if self.kv.incr(f"otp-dest:{index}:sends:{window}", DESTINATION_CAP_WINDOW_S + 1) > DESTINATION_CAP:
+            alarm = self.kv.setnx(f"otp-dest:{index}:flood-alarm:{window}", "1", DESTINATION_CAP_WINDOW_S + 1)
+            raise _rate_limited(retry, alarm=alarm)
 
     def record_failure(self, index: str, ip: str | None) -> InvalidOtp | OtpLocked:
         """Count a failed code for the destination from this IP: the refusal to answer it with."""

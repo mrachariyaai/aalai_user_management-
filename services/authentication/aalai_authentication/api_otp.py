@@ -34,7 +34,7 @@ from .api_recovery import recovery_purpose
 from .factors import guard_factor_setup
 from .identity_client import DeviceInfo
 from .logins import direct_user, signed_in
-from .otp import RESEND_AFTER_S, InvalidOtp, OtpClaim, OtpLocked, normalize_destination
+from .otp import FLOOD_ALARM, RESEND_AFTER_S, InvalidOtp, OtpClaim, OtpLocked, SendLimited, normalize_destination
 from .responses import NO_STORE
 from .sessions import record_login, utc
 
@@ -108,11 +108,20 @@ def send_otp(body: SendBody, request: Request, ctx: RequestContext = access(Acce
     A code for ``recovery`` needs a live MFA token (401 ``recovery_failed`` otherwise) and works only
     with it. It is sent to whichever destination is named, alike: only another verified identifier
     of the token's account than its first factor recovers the account with it.
+
+    Limits (``otp.OtpLimits``) are 429 ``rate_limited``, alike for every limit and every destination;
+    the destination's cap for every IP together raises ``security.detected`` ``otp_flood`` (high).
     """
     state = request.app.state
     destination = normalize_destination(body.channel, body.destination)
     purpose = recovery_purpose(request, ctx, body.mfa_token) if body.purpose == "recovery" else body.purpose
-    otp_id, code = state.otp.issue(body.channel, destination, purpose, ip=ctx.ip)
+    try:
+        otp_id, code = state.otp.issue(body.channel, destination, purpose, ip=ctx.ip)
+    except SendLimited as refused:
+        if refused.alarm:  # names nobody, as the destination is personal
+            with unit_of_work(state.db, ctx) as uow:
+                uow.emit("security.detected", dict(FLOOD_ALARM))
+        raise
     state.otp_sender.send(body.channel, destination, code, body.purpose)
     with unit_of_work(state.db, ctx) as uow:
         uow.audit("auth.otp.sent", resource_type="otp", resource_id=otp_id,

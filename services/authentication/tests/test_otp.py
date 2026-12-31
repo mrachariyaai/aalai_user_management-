@@ -302,11 +302,13 @@ def test_lock_does_not_rearm_on_one_failure_after_expiry(env):
 
 
 def test_send_limits_per_destination_and_ip_with_cooldown(env):
+    """A destination's 30 s between codes and its 5 codes in 15 minutes are counted per client IP."""
     _at_hour_start(env)
     assert _send(env, MOBILES[0]).status_code == 202
     resp = _send(env, MOBILES[0])
     assert (resp.status_code, _code(resp)) == (429, "rate_limited")
     assert 0 < int(resp.headers["retry-after"]) <= 30
+    assert _send(env, MOBILES[1], ip=OTHER_IP).status_code == 202  # another IP waits for its own sends only
     for _ in range(4):
         _later(env, 31)
         assert _send(env, MOBILES[0]).status_code == 202
@@ -314,6 +316,8 @@ def test_send_limits_per_destination_and_ip_with_cooldown(env):
     resp = _send(env, MOBILES[0])  # a sixth within 15 minutes
     assert (resp.status_code, _code(resp)) == (429, "rate_limited")
     assert 740 <= int(resp.headers["retry-after"]) <= 745  # when this 15-minute window ends
+    resp = _send(env, MOBILES[2], ip=OTHER_IP)  # its second: the five were this IP's own
+    assert resp.status_code == 202, resp.text
     _later(env, 745)
     assert _send(env, MOBILES[0]).status_code == 202
 
@@ -324,6 +328,72 @@ def test_send_limits_per_destination_and_ip_with_cooldown(env):
     assert (resp.status_code, _code(resp)) == (429, "rate_limited")
     assert 0 < int(resp.headers["retry-after"]) <= HOUR
     assert _send(env, "user30@example.com", ip="198.51.100.10").status_code == 202
+
+
+def _at(env, when: float) -> None:
+    """The app's clock moved on to ``when``."""
+    env["clock"].offset += when - env["clock"]()
+
+
+def test_one_ip_cannot_exhaust_a_destination_for_another_ip(env):
+    """One IP asking at the start of every 15-minute window, 31 s apart, takes only its own five codes: for
+    six hours of it, the person, asking from their own IP, gets a code each time, even mid-burst."""
+    _at_hour_start(env)
+    _person(env, MOBILES[0])
+    hour = env["clock"]() - 1  # when this hour began: the 15-minute windows begin with it
+    got = []
+    for quarter in range(24):
+        start = hour + quarter * 900 + 1
+        for n in range(5):
+            _at(env, start + n * 31)
+            assert _send(env, MOBILES[n % 4], ip=ATTACKER).status_code == 202
+            if n == 1:  # in the attacker's cooldown, not the person's
+                got.append(_send(env, MOBILES[0], ip=CLIENT_IP).status_code)
+        _at(env, start + 5 * 31)
+        assert _code(_send(env, MOBILES[0], ip=ATTACKER)) == "rate_limited"  # its five are spent
+        _at(env, start + 500)  # its budget for the window is spent; the person's is not
+        got.append(_send(env, MOBILES[2], ip=CLIENT_IP).status_code)
+    assert got == [202] * 48
+    assert len(_inbox(env, MOBILES[0])) > 0
+    assert _events(env, "security.detected") == []  # 28 an hour, under the 30 every IP together may have
+
+
+def _refusal(resp) -> tuple:
+    """What a caller sees of a refused send, but for the request id."""
+    error = resp.json()["error"]
+    return resp.status_code, error["code"], error["message"], sorted(error["details"]), sorted(resp.headers)
+
+
+def test_cross_ip_cap_per_destination_raises_security_event(env):
+    """Every IP together may have 30 codes an hour for one destination, however spelt. The next is refused
+    as any limit is, alike for a destination with an account and one without, and raises a high alarm, once."""
+    _at_hour_start(env)
+    _person(env, MOBILES[0])
+    known, unknown = MOBILES, ["+91 91234 56789", "09123456789", "9123456789", "0091 91234 56789"]
+    ips = [f"198.51.100.{n}" for n in range(1, 9)]
+    for round in range(5):  # six IPs, each within its own five codes and 30 s between them
+        for n, ip in enumerate(ips[:6]):
+            for spellings in (known, unknown):
+                resp = _send(env, spellings[(round + n) % 4], ip=ip)
+                assert resp.status_code == 202, resp.text
+        _later(env, 31)
+    assert _events(env, "security.detected") == []
+
+    capped = [_send(env, known[3], ip=ips[6]), _send(env, unknown[3], ip=ips[6])]  # a seventh IP, fresh
+    for resp in capped:
+        assert (resp.status_code, _code(resp)) == (429, "rate_limited"), resp.text
+        assert HOUR - 200 < int(resp.headers["retry-after"]) <= HOUR  # when this hour ends
+        assert int(resp.json()["error"]["details"]["retry_after"]) == int(resp.headers["retry-after"])
+    assert _refusal(capped[0]) == _refusal(capped[1])
+    flood = {"kind": "otp_flood", "severity": "high"}
+    assert _events(env, "security.detected") == [flood, flood]  # one for each destination; they name nobody
+    assert _code(_send(env, known[0], ip=ips[7])) == "rate_limited"
+    assert _events(env, "security.detected") == [flood, flood]  # once an hour
+    assert len(_audits(env, "auth.otp.sent")) == 60  # thirty codes for each, and none since
+    assert _send(env, "user@example.com", ip=ips[6]).status_code == 202  # other destinations go on
+
+    _later(env, HOUR)
+    assert _send(env, known[0], ip=ips[7]).status_code == 202  # a new hour
 
 
 def test_destination_spellings_share_limits_and_identity(env):
