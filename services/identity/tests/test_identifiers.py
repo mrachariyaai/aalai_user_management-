@@ -56,9 +56,10 @@ def _identifiers(env, identity_id: str) -> list[dict]:
     return resp.json()["identifiers"]
 
 
-def _remove(env, identity_id: str, credential_id: str):
-    return env["client"].delete(f"/v1/identity/me/identifiers/{credential_id}",
-                                headers=env["user_auth"](identity_id))
+def _remove(env, identity_id: str, credential_id: str, caller: str = "authentication"):
+    """Removing an identifier is a factor change: authentication asks for it, once it allows it."""
+    return env["client"].delete(f"/internal/v1/identities/{identity_id}/identifiers/{credential_id}",
+                                headers=env["service_auth"](caller))
 
 
 def _code(resp) -> str:
@@ -216,7 +217,7 @@ def test_concurrent_removals_keep_the_last_identifier(env):
     identity_id = env["create"]()["id"]
     ids = [_add(env, identity_id, "email", f"p{n}@example.com").json()["credential_id"] for n in range(4)]
     responses = _together([lambda c=c: _remove(env, identity_id, c) for c in ids])
-    assert sorted(r.status_code for r in responses) == [204, 204, 204, 409]
+    assert sorted(r.status_code for r in responses) == [200, 200, 200, 409]
     [left] = _identifiers(env, identity_id)
     assert left["is_primary"]
 
@@ -226,10 +227,11 @@ def test_remove_primary_promotes_oldest_of_same_type(env):
     a, m, b, c = [_add(env, identity_id, t, v).json()["credential_id"] for t, v in
                   [("email", "a@example.com"), ("mobile", MOBILE), ("email", "b@example.com"),
                    ("email", "c@example.com")]]
-    assert _remove(env, identity_id, c).status_code == 204  # not primary: nothing changes
+    removed = _remove(env, identity_id, c)  # not primary: nothing changes
+    assert (removed.status_code, removed.json()) == (200, {"type": "email"})
     assert {i["id"] for i in _identifiers(env, identity_id) if i["is_primary"]} == {a, m}
     c = _add(env, identity_id, "email", "c@example.com").json()["credential_id"]
-    assert _remove(env, identity_id, a).status_code == 204
+    assert _remove(env, identity_id, a).status_code == 200
     assert {i["id"]: i["is_primary"] for i in _identifiers(env, identity_id)} == {m: True, b: True, c: False}
     assert _lookup(env, "email", "a@example.com").status_code == 404
 
@@ -242,10 +244,34 @@ def test_remove_last_identifier_rejected_and_other_identity_404(env):
 
     last = _remove(env, mine, credential["id"])
     assert last.status_code == 409 and _code(last) == "last_identifier"
-    assert _remove(env, mine, theirs["id"]).status_code == 404
-    assert _remove(env, mine, new_id("idc")).status_code == 404
-    assert env["client"].delete(f"/v1/identity/me/identifiers/{credential['id']}").status_code == 401
-    assert _identifiers(env, mine) == [credential] and _identifiers(env, other) == [theirs]
+    _add(env, mine, "email", "second@example.com")
+    for identity_id, credential_id in ((mine, theirs["id"]), (mine, new_id("idc")), (new_id("usr"), theirs["id"])):
+        unknown = _remove(env, identity_id, credential_id)  # another identity's is unknown to this one
+        assert (unknown.status_code, _code(unknown)) == (404, "not_found")
+    assert _identifiers(env, mine)[0] == credential and _identifiers(env, other) == [theirs]
+
+
+def test_remove_identifier_requires_authentication_service_token(env):
+    identity_id = env["create"]()["id"]
+    ids = [_add(env, identity_id, "email", f"p{n}@example.com").json()["credential_id"] for n in range(2)]
+    path = f"/internal/v1/identities/{identity_id}/identifiers/{ids[0]}"
+    assert env["client"].delete(path).status_code == 401
+    assert env["client"].delete(path, headers=env["user_auth"](identity_id)).status_code == 401
+    for caller in ("business-profile", "probe"):
+        refused = _remove(env, identity_id, ids[0], caller)
+        assert (refused.status_code, _code(refused)) == (403, "service_not_allowed")
+    assert len(_identifiers(env, identity_id)) == 2
+
+
+def test_the_person_cannot_remove_an_identifier_at_identity(env):
+    """Only through authentication, which guards it as a factor change (``DELETE /v1/auth/identifiers``)."""
+    identity_id = env["create"]()["id"]
+    ids = [_add(env, identity_id, "email", f"p{n}@example.com").json()["credential_id"] for n in range(2)]
+    mfa = {"Authorization": "Bearer " + env["issuer"].token(identity_id, amr=["otp", "totp", "mfa"])}
+    for headers in (env["user_auth"](identity_id), mfa):
+        resp = env["client"].delete(f"/v1/identity/me/identifiers/{ids[0]}", headers=headers)
+        assert resp.status_code in (404, 405), resp.text
+    assert [i["id"] for i in _identifiers(env, identity_id)] == ids
 
 
 def test_lookup_requires_authentication_service_token(env):
@@ -265,7 +291,7 @@ def test_audit_details_carry_no_identifier_values(env, caplog):
     email_id = _add(env, identity_id, "email", EMAIL).json()["credential_id"]
     assert _create(env, "email", EMAIL).status_code == 409
     assert _create(env, "email", EMAIL, caller="business-profile").status_code == 403
-    assert _remove(env, identity_id, email_id).status_code == 204
+    assert _remove(env, identity_id, email_id).status_code == 200
 
     with env["db"].transaction() as c:
         subject = pseudonym(c, identity_id)
@@ -276,7 +302,7 @@ def test_audit_details_carry_no_identifier_values(env, caplog):
     for record in records:
         assert record["subject_pseudonym"] == subject
         assert record["resource_id"] is None
-    assert [r["actor_id"] for r in records] == ["authentication", identity_id]
+    assert [r["actor_id"] for r in records] == ["authentication", "authentication"]
 
     ulid = identity_id.split("_", 1)[1]
     for record in _audits(env, ""):

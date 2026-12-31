@@ -686,6 +686,17 @@ def _identity_script(identity) -> list:
         _outcome(lambda: identity.get_identity("../internal/v1/clients/x")),
         _outcome(lambda: identity.get_client(new_id("app"))),
         _outcome(lambda: identity.get_client("../identities/x")),
+        # Removing: another identity's, one unknown, a bad id, then one of theirs, and never the last.
+        _outcome(lambda: identity.remove_identifier(other["id"], added["credential_id"])),
+        _outcome(lambda: identity.remove_identifier(new_id("usr"), added["credential_id"])),
+        _outcome(lambda: identity.remove_identifier(person["id"], new_id("idc"))),
+        _outcome(lambda: identity.remove_identifier(person["id"], "../../clients/x")),
+        _outcome(lambda: identity.remove_identifier("../x", added["credential_id"])),
+        identity.remove_identifier(person["id"], added["credential_id"]),
+        identity.lookup("email", "user@example.com"),
+        _outcome(lambda: identity.remove_identifier(person["id"], added["credential_id"])),
+        _outcome(lambda: identity.remove_identifier(
+            person["id"], identity.add_identifier(person["id"], "mobile", "9876543210")["credential_id"])),
     ]
 
 

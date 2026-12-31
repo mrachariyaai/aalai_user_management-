@@ -18,7 +18,7 @@ from aalai_common.uow import unit_of_work
 
 from .clients import find_client
 from .devices import add_device, touch_device
-from .identifiers import normalize
+from .identifiers import normalize, remove_credential
 from .repo import (add_external_link, create_identity, get_identity, linked_identity, pseudonym,
                    pseudonyms)
 
@@ -117,6 +117,23 @@ def add_identifier(identity_id: str, body: IdentifierBody, request: Request, res
         else:
             response.status_code = 200
     return {"credential_id": credential_id}
+
+
+@router.delete("/internal/v1/identities/{identity_id}/identifiers/{credential_id}")
+def remove_identifier(identity_id: str, credential_id: str, request: Request,
+                      ctx: RequestContext = access(AccessClass.INTERNAL, services=("authentication",))):
+    """Remove one of the identity's identifiers: ``{"type"}`` of the one removed.
+
+    Each identifier signs in and recovers the account, so removing one is a factor change: the
+    person asks authentication (``DELETE /v1/auth/identifiers/{id}``), which guards it. 404 if the
+    identifier is not this identity's; 409 ``last_identifier`` for its last one. A removed primary is
+    replaced by the oldest remaining identifier of its type.
+    """
+    with unit_of_work(request.app.state.db, ctx) as uow:
+        type = remove_credential(uow.conn, identity_id, credential_id)
+        uow.audit("identity.identifier.removed", details={"type": type},
+                  subject_pseudonym=pseudonym(uow.conn, identity_id))
+    return {"type": type}
 
 
 @router.post("/internal/v1/identities/{identity_id}/devices:touch")

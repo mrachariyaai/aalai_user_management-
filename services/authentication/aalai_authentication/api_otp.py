@@ -1,4 +1,4 @@
-"""Signing in with a one-time code, registering, adding an identifier, and the dev inbox.
+"""Signing in with a one-time code, registering, adding and removing an identifier, and the dev inbox.
 
 Sending a code never asks identity whether the destination has an account, so its answer is the
 same either way. Only someone who has just proved control of a destination with its code learns
@@ -172,6 +172,26 @@ def add_identifier(body: AddIdentifierBody, request: Request, ctx: RequestContex
         uow.audit("auth.identifier.added", resource_type="identifier", resource_id=added["credential_id"],
                   details={"type": claim.channel})
     return added
+
+
+@router.delete("/v1/auth/identifiers/{identifier_id}", status_code=204)
+def remove_identifier(identifier_id: str, request: Request, ctx: RequestContext = Depends(direct_user)):
+    """Remove one of the person's mobile numbers or email addresses (an ``id`` that ``GET /v1/identity/me``
+    lists): 204. 404 if it is not one of theirs; 409 ``last_identifier`` for their last one.
+
+    Each identifier signs in and recovers the account, so removing one is a factor change, guarded as
+    adding one is (``factors.guard_factor_setup``): otherwise a stolen fresh token could add the thief's
+    identifier and remove the person's own, and a session from one factor could end the second-channel
+    recovery of a person holding a second factor. The check is a transaction of its own: identity
+    removes the identifier, after it.
+    """
+    state = request.app.state
+    with state.db.transaction() as conn:
+        guard_factor_setup(conn, ctx.principal, now=utc(state.clock), max_age_s=state.settings.factor_setup_max_age_s)
+    removed = state.identity.remove_identifier(ctx.principal.sub, identifier_id)
+    with unit_of_work(state.db, ctx) as uow:
+        uow.audit("auth.identifier.removed", resource_type="identifier", resource_id=identifier_id,
+                  details={"type": removed["type"]})
 
 
 @dev_inbox_router.post("/v1/auth/dev/inbox")

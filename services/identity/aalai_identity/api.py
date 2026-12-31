@@ -19,7 +19,6 @@ from .clients import (owned_agent, owned_agents, owned_application, owned_applic
                       register_application)
 from .devices import active_devices, revoke_device
 from .did import DID_CONTEXT, identity_did, public_p256_jwk, verification_method
-from .identifiers import remove_credential
 from .internal_api import Text
 from .repo import get_identity, get_identity_by_did, pseudonym, set_encryption_key
 from .vc import TokenRejected, issue_vc, iso_utc, verify_vc
@@ -111,20 +110,14 @@ def identity_did_document(ulid: str, request: Request, ctx: RequestContext = acc
 
 @router.get("/v1/identity/me")
 def me(request: Request, ctx: RequestContext = access(AccessClass.SELF)):
+    """The person's identity and their identifiers, masked. Identifiers are added and removed through
+    authentication (``/v1/auth/identifiers``): each signs in and recovers the account."""
     with request.app.state.db.transaction() as conn:
         row = get_identity(conn, ctx.principal.sub)
         if row is None:
             raise NotFound()
         identifiers = request.app.state.identifiers.masked(conn, row["id"])
     return {**{k: row[k] for k in ("id", "kind", "did", "status", "created_at")}, "identifiers": identifiers}
-
-
-@router.delete("/v1/identity/me/identifiers/{credential_id}", status_code=204)
-def remove_identifier(credential_id: str, request: Request, ctx: RequestContext = access(AccessClass.SELF)):
-    with unit_of_work(request.app.state.db, ctx) as uow:
-        type = remove_credential(uow.conn, ctx.principal.sub, credential_id)
-        uow.audit("identity.identifier.removed", details={"type": type},
-                  subject_pseudonym=pseudonym(uow.conn, ctx.principal.sub))
 
 
 @router.get("/v1/identity/me/devices")

@@ -110,6 +110,16 @@ def test_passkeys_tab_says_to_open_the_console_at_localhost():
         assert used in script, used
 
 
+def test_my_account_tab_removes_identifiers_through_authentication():
+    """Removing an identifier is a factor change, which authentication guards: identity has no public route."""
+    static = REPO_ROOT / "tools" / "dev-console" / "aalai_dev_console" / "static"
+    page, script = (static / "index.html").read_text(), (static / "app.js").read_text()
+    assert 'removeIdentifier: (f) => mine("DELETE", `/v1/auth/identifiers/${segment(f.id)}`)' in script
+    assert "DELETE /v1/auth/identifiers/{credential_id}" in page
+    for gone in (page, script):
+        assert "/v1/identity/me/identifiers" not in gone
+
+
 def test_mfa_tab_enrols_totp_and_sign_in_answers_the_mfa_step():
     static = REPO_ROOT / "tools" / "dev-console" / "aalai_dev_console" / "static"
     page, script = (static / "index.html").read_text(), (static / "app.js").read_text()

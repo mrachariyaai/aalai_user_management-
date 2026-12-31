@@ -69,6 +69,13 @@ def test_longest_prefix_wins(env):
     assert json.loads(env["up"].seen[-1].content) == {"x": 1}
 
 
+def test_every_method_reaches_the_owning_service(env):
+    for method in ("GET", "POST", "PUT", "PATCH", "DELETE"):
+        resp = env["client"].request(method, "/v1/auth/identifiers/idc_1")
+        assert resp.json() == {"service": "authentication", "path": "/v1/auth/identifiers/idc_1"}, method
+        assert env["up"].seen[-1].method == method
+
+
 def test_extra_routes_are_added(env):
     assert env["client"].get("/v1/probe/ping").json() == {"service": "probe", "path": "/v1/probe/ping"}
 

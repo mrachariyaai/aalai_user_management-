@@ -436,7 +436,9 @@
         </form>
         <form method="post" autocomplete="off" data-call="removeIdentifier">
           <h2>Remove an identifier</h2>
-          <p class="hint">DELETE /v1/identity/me/identifiers/{credential_id}. The last one cannot be removed.</p>
+          <p class="hint">DELETE /v1/auth/identifiers/{credential_id}. The last one cannot be removed. As for adding
+            one, this needs a session of the last 10 minutes that is not a QR sign-in's, and a multi-factor session
+            once you hold a second factor.</p>
           <label>Credential ID <input name="id" required></label>
           <button>Remove</button>
         </form>

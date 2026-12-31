@@ -269,12 +269,10 @@ def test_application_bound_token_cannot_use_identity_me_routes(env):
                       headers=svc)
         assert resp.status_code < 300, resp.text
     device = c.post(f"/internal/v1/identities/{pid}/devices:touch", json={}, headers=svc).json()["device_id"]
-    credential = c.get("/v1/identity/me", headers=own).json()["identifiers"][0]["id"]
     app_id = new_id("app")
     bound = {"Authorization": "Bearer " + env["issuer"].token(pid, client_id=app_id, azp=app_id,
                                                                amr=["otp", "totp", "mfa"])}
     calls = [("GET", "/v1/identity/me", None), ("GET", "/v1/identity/me/devices", None),
-             ("DELETE", f"/v1/identity/me/identifiers/{credential}", None),
              ("DELETE", f"/v1/identity/me/devices/{device}", None),
              ("PUT", "/v1/identity/me/encryption-key", {"jwk": _jwk()}),
              ("GET", "/v1/identity/me/credentials", None), ("GET", "/v1/identity/me/card", None)]

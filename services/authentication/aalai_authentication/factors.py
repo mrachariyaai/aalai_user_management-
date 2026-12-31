@@ -10,7 +10,10 @@ sessions table has it, not the access token: an old session, as a stolen token o
 signed in may hold one, cannot add a factor of its own to the account. A recovery session is such a
 session while it is new, as any other is. A session from a QR sign-in (``qr`` in its ``amr``) never
 may: no factor was proved on its device, only approved from another session, so a stolen token
-could otherwise approve itself a fresh one. Removing a factor needs neither. A first second factor
+could otherwise approve itself a fresh one. Removing a factor needs neither, but for an identifier:
+removing one is guarded as adding one is, since a stolen fresh token could otherwise add the thief's
+and remove every one of the person's own, and a one-factor session could end the second-channel
+recovery of a person holding a second factor. A first second factor
 (a TOTP confirmed, or a passkey registered) also ends the recovery codes another session made
 (``mfa.end_codes_of_other_sessions``): a fresh session's stolen token could have made them.
 
@@ -65,7 +68,7 @@ def guard_factor_change(conn: Connection, principal: Principal) -> None:
 
 
 def guard_factor_setup(conn: Connection, principal: Principal, *, now: datetime, max_age_s: int) -> None:
-    """First in a transaction that adds a factor for the person: 403 if it may not.
+    """First in a transaction that adds a factor for the person, or removes an identifier: 403 if it may not.
 
     ``mfa_required`` once they hold a second factor, as for any change; before that,
     ``reauthentication_required`` for a QR sign-in's session, and unless this session started at

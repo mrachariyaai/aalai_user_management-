@@ -672,6 +672,83 @@ def test_adding_an_identifier_needs_mfa_once_a_second_factor_is_held(env):
     assert identity.lookup("mobile", "+91 91234 56789")["identity_id"] == person
 
 
+# Removing identifiers
+
+
+def _remove(env, credential_id, session):
+    return env["client"].delete(f"/v1/auth/identifiers/{credential_id}", headers=session["auth"])
+
+
+def _two_identifiers(env) -> tuple[str, str, str]:
+    """A person with an email address and a mobile number: their AALAI ID, and the two credential ids."""
+    person = _person(env, "user@example.com")
+    email = env["identity"].add_identifier(person, "email", "user@example.com")["credential_id"]
+    mobile = env["identity"].add_identifier(person, "mobile", MOBILES[0])["credential_id"]
+    return person, email, mobile
+
+
+def test_removing_an_identifier_needs_a_fresh_non_qr_session(env):
+    """Removing an identifier is a factor change too: otherwise a stolen fresh token could add the thief's
+    identifier, remove every one of the person's own, and leave the account to the thief alone."""
+    identity = env["identity"]
+    person, email, mobile = _two_identifiers(env)
+    env["clock"].offset = -700  # then on 601 s: an access token minted then is good by the real clock
+    old = env["sign_in"](person)
+    _later(env, 10)
+    recent = env["sign_in"](person)
+    _later(env, 591)
+    stale, recent = _refreshed(env, old), _refreshed(env, recent)  # sessions 601 s and 591 s old
+    by_qr = env["sign_in"](person, amr=("qr",))
+    agent = env["sign_in"](new_id("agt"))
+    delegated = env["app"].state.issuer.access_token(sub=person, kind="user", sid=recent["session_id"],
+                                                     act=new_id("agt"))
+
+    for session in (stale, by_qr):
+        resp = _remove(env, mobile, session)
+        assert (resp.status_code, _code(resp)) == (403, "reauthentication_required"), session["session_id"]
+    for auth in (agent["auth"], _bearer(delegated)):
+        resp = _remove(env, mobile, {"auth": auth})
+        assert (resp.status_code, _code(resp)) == (403, "user_required")
+    assert env["client"].delete(f"/v1/auth/identifiers/{mobile}").status_code == 401
+    assert identity.lookup("mobile", MOBILES[0])["identity_id"] == person
+    assert _audits(env, "auth.identifier.removed") == []
+
+    resp = _remove(env, mobile, recent)
+    assert resp.status_code == 204, resp.text
+    assert identity.lookup("mobile", MOBILES[0]) is None
+    assert _audits(env, "auth.identifier.removed") == [
+        (person, "user", "identifier", mobile, "success", None, {"type": "mobile"})]
+
+    last = _remove(env, email, recent)
+    assert (last.status_code, _code(last)) == (409, "last_identifier")
+    theirs = env["identity"].add_identifier(_person(env, "other@example.com"), "mobile", MOBILES[1])["credential_id"]
+    identity.add_identifier(person, "email", "second@example.com")
+    for credential_id in (theirs, mobile, new_id("idc"), "..%2F..%2Finternal", "x"):
+        unknown = _remove(env, credential_id, recent)  # another person's, one gone, or none at all
+        assert (unknown.status_code, _code(unknown)) == (404, "not_found"), credential_id
+    assert identity.lookup("mobile", MOBILES[1]) is not None
+    assert len(_audits(env, "auth.identifier.removed")) == 1
+
+
+def test_removing_an_identifier_needs_mfa_once_a_second_factor_is_held(env):
+    identity = env["identity"]
+    person, email, mobile = _two_identifiers(env)
+    one = env["sign_in"](person)  # a session from a code alone, just begun
+    _with_totp(env, one)
+
+    for session in (one, env["sign_in"](person), env["sign_in"](person, amr=("qr",))):
+        resp = _remove(env, mobile, session)
+        assert (resp.status_code, _code(resp)) == (403, "mfa_required"), session["session_id"]
+    assert identity.lookup("mobile", MOBILES[0])["identity_id"] == person
+
+    # A multi-factor session may, and so may a recovery's, which may replace a lost factor.
+    assert _remove(env, mobile, env["sign_in"](person, amr=("otp", "totp", "mfa"))).status_code == 204
+    second = identity.add_identifier(person, "email", "second@example.com")["credential_id"]
+    assert _remove(env, second, env["sign_in"](person, amr=("recovery",))).status_code == 204
+    assert identity.lookup("mobile", MOBILES[0]) is None and identity.lookup("email", "second@example.com") is None
+    assert identity.lookup("email", "user@example.com")["identity_id"] == person
+
+
 # Secrecy, outages, and the dev inbox
 
 

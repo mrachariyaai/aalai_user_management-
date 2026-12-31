@@ -76,6 +76,20 @@ class FakeIdentity:
             raise Conflict("identifier_taken", "This identifier belongs to another identity")
         return {"credential_id": held["id"]}
 
+    def remove_identifier(self, identity_id: str, credential_id: str) -> dict:
+        self._available()
+        if not is_valid_id(identity_id) or not is_valid_id(credential_id, "idc"):
+            raise NotFound()
+        self._identity(identity_id)
+        held = [key for key, c in self.credentials.items() if c["identity_id"] == identity_id]
+        removed = next((key for key in held if self.credentials[key]["id"] == credential_id), None)
+        if removed is None:
+            raise NotFound()
+        if len(held) == 1:
+            raise Conflict("last_identifier", "The last identifier cannot be removed")
+        del self.credentials[removed]
+        return {"type": removed[0]}
+
     def touch_device(self, identity_id: str, device: DeviceInfo) -> dict:
         self._available()
         self._identity(identity_id)
