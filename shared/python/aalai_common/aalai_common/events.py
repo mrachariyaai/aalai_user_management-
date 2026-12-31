@@ -32,3 +32,14 @@ def type_matches(pattern: str, type: str) -> bool:
     if pattern.endswith(".*"):
         return type.startswith(pattern[:-1])
     return pattern == type
+
+
+class EventsPublisher:
+    """Outbox publisher that sends batches to the events service."""
+
+    def __init__(self, client):
+        self.client = client
+
+    def __call__(self, events: list[CloudEvent]) -> None:
+        self.client.post("/internal/v1/events:publish",
+                         json={"events": [e.model_dump(mode="json") for e in events]})
