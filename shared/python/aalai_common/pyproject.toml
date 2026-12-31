@@ -1,0 +1,20 @@
+[build-system]
+requires = ["setuptools>=68"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "aalai-common"
+version = "0.1.0"
+description = "AALAI platform service framework (no domain logic)"
+requires-python = ">=3.10"
+dependencies = [
+  "fastapi>=0.115", "uvicorn[standard]>=0.30", "sqlalchemy>=2.0.30", "psycopg[binary]>=3.2",
+  "pydantic>=2.7", "pydantic-settings>=2.3", "pyjwt[crypto]>=2.8", "cryptography>=42",
+  "redis>=5.0", "httpx>=0.27", "prometheus-client>=0.20",
+]
+
+[tool.setuptools.packages.find]
+include = ["aalai_common*"]
+
+[tool.setuptools.package-data]
+aalai_common = ["sql/*.sql"]
