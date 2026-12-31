@@ -304,6 +304,88 @@ def test_concurrent_adds_stop_at_the_limit(env):
     assert len(_rows(env, "select 1 from dependents")) == 10
 
 
+def test_a_replayed_key_at_the_limit_answers_with_its_link(env):
+    """The tenth child is added with a key and the answer is lost, so the client sends it again. The key is looked up
+    before the limit is checked, the guardian is verified or anything is minted: the retry gets the tenth link."""
+    _, auth = _guardian(env)
+    for i in range(9):
+        _added(env, auth, f"Child {i}")
+    tenth = _add(env, auth, "Child 9", key="tap-tenth")
+    assert tenth.status_code == 201, tenth.text
+    minted, calls = list(env["identity"].created), list(env["identity"].calls)
+    again = _add(env, auth, "Child 9", key="tap-tenth")
+    assert again.status_code == 200 and again.json() == tenth.json(), again.text
+    assert env["identity"].created == minted and env["identity"].calls == calls  # identity was not asked
+    env["identity"].down = True
+    during_an_outage = _add(env, auth, "Child 9", key="tap-tenth")
+    assert during_an_outage.status_code == 200 and during_an_outage.json() == tenth.json(), during_an_outage.text
+    assert len(_list(env, auth)) == 10 and len(_outbox(env, "dependent.linked")) == 10
+
+
+def test_a_same_key_tap_for_the_last_place_answers_with_the_winners_link(env):
+    """A double tap on the tenth child: the second tap lands while the first is minting, and takes the last place.
+    Under the guardian's lock the key is checked again before the limit, so the first answers with that link."""
+    _, auth = _guardian(env)
+    for i in range(9):
+        _added(env, auth, f"Child {i}")
+    inner = {}
+
+    def tap_again(_minor):
+        env["identity"].on_create = None
+        inner["resp"] = _add(env, auth, "Child 9", key="tap-last")
+
+    env["identity"].on_create = tap_again
+    outer = _add(env, auth, "Child 9", key="tap-last")
+    assert inner["resp"].status_code == 201, inner["resp"].text
+    assert outer.status_code == 200 and outer.json() == inner["resp"].json(), outer.text
+    assert len(_list(env, auth)) == 10 and len(_outbox(env, "dependent.linked")) == 10
+    unlinked, linked = env["identity"].created[9:]
+    assert outer.json()["dependent"]["aalai_id"] == linked
+    assert _account(env, unlinked) == []  # the first tap wrote nothing
+
+
+@pytest.mark.parametrize("read", ["link_for_key", "count_guardian_links"])
+def test_a_same_key_tap_for_the_last_place_during_the_advance_check_answers_with_its_link(env, monkeypatch, read):
+    """The second tap commits the tenth link while the first is checked before minting: just before the first looks
+    its key up, or just before it counts the links. Whichever it reads first, it answers with that link, never 409."""
+    _, auth = _guardian(env)
+    for i in range(9):
+        _added(env, auth, f"Child {i}")
+    real, inner, asked = getattr(api_dependents, read), {}, len(env["identity"].calls)
+
+    def tap_again(*args):
+        if len(env["identity"].calls) == asked:  # identity not asked yet: the check before minting, with no lock held
+            monkeypatch.setattr(api_dependents, read, real)  # once: the second tap reads as usual
+            inner["resp"] = _add(env, auth, "Child 9", key="tap-last")
+        return real(*args)
+
+    monkeypatch.setattr(api_dependents, read, tap_again)
+    outer = _add(env, auth, "Child 9", key="tap-last")
+    assert inner, "the first tap made no such read before identity was asked"
+    assert inner["resp"].status_code == 201, inner["resp"].text
+    assert outer.status_code == 200 and outer.json() == inner["resp"].json(), outer.text
+    assert len(_list(env, auth)) == 10 and len(_outbox(env, "dependent.linked")) == 10
+
+
+def test_concurrent_adds_with_one_key_for_the_last_place_make_one_link(env):
+    """Five taps with one key racing for the last place: one link, and every answer carries it."""
+    _, auth = _guardian(env)
+    for i in range(9):
+        _added(env, auth, f"Child {i}")
+    start = Barrier(5)
+
+    def add(_):
+        start.wait()
+        return _add(env, auth, "Child 9", key="tap-last")
+
+    with ThreadPoolExecutor(max_workers=5) as pool:
+        replies = list(pool.map(add, range(5)))
+    assert sorted(r.status_code for r in replies) == [200, 200, 200, 200, 201], [r.text for r in replies]
+    [link_id] = {r.json()["link_id"] for r in replies}
+    assert _rows(env, "select id from dependents where idempotency_key_hash is not null") == [(link_id,)]
+    assert len(_list(env, auth)) == 10 and len(_outbox(env, "dependent.linked")) == 10
+
+
 def test_edit_a_dependents_account(env):
     holder, auth = _guardian(env)
     item = _added(env, auth)

@@ -64,8 +64,8 @@ def _key_hash(key: str | None) -> str | None:
     return hashlib.sha256(key.encode()).hexdigest()
 
 
-def _check_limit(conn: Connection, holder_id: str, limit: int) -> None:
-    if count_guardian_links(conn, holder_id) >= limit:
+def _check_limit(active: int, limit: int) -> None:
+    if active >= limit:
         raise Conflict("dependent_limit", f"A person may be the guardian of at most {limit} dependents")
 
 
@@ -95,11 +95,14 @@ def add_dependent(body: DependentBody, request: Request, response: Response,
     state, holder_id = request.app.state, ctx.principal.sub
     accounts, limit = state.accounts, state.settings.max_dependents
     with state.db.transaction() as conn:
+        # Counted before the key is looked up: each read sees what had committed when it began, so the lookup sees any
+        # link the count included. A tap racing one with the same key for the last place then gets that link, not 409.
+        active = count_guardian_links(conn, holder_id)
         made = link_for_key(conn, holder_id, key_hash) if key_hash else None
         if made is not None:
             response.status_code = 200
             return _item(conn, accounts, made)
-        _check_limit(conn, holder_id, limit)  # before anything is minted
+        _check_limit(active, limit)  # before anything is minted
     verification = state.guardian_verifier.verify(holder_id, body.guardian_evidence or {})
     minor_id = state.identity.create_user_identity()["id"]
     try:
@@ -111,7 +114,7 @@ def add_dependent(body: DependentBody, request: Request, response: Response,
             if made is not None:
                 response.status_code = 200
                 return _item(uow.conn, accounts, made)
-            _check_limit(uow.conn, holder_id, limit)
+            _check_limit(count_guardian_links(uow.conn, holder_id), limit)
             create_if_missing(uow, accounts, minor_id, "dependent")
             # Set even if user.registered created the account first, so that the name is never lost.
             accounts.update_account(uow.conn, minor_id, changes)
