@@ -5,6 +5,18 @@ All notable changes to the AALAI platform. The format follows
 [Semantic Versioning](https://semver.org/spec/v2.0.0.html). [FEATURES.md](FEATURES.md)
 lists what each component does and its current version.
 
+## [0.3.0-alpha.6] - 2027-01-01
+
+Plan 4a, Task 6: user-profile wired end to end, and the API reference.
+
+### Added
+- Cross-service E2E tests, all through the gateway (`tests/e2e/test_user_profile.py`): registration creates the account through `user.registered`, and it can be edited; a guardian adds a minor; a family delegate is invited and accepts, and the link ends. After sign-out, user-profile also refuses the old token within 1 s.
+- **API reference:** `documentation/api/API.md` lists all 73 endpoints, with a Postman collection and its dev environment. `scripts/build_api_collection.py` builds them from the code, and a test fails when they fall behind it.
+
+### Changed
+- **aalai-identity 0.8.1:** user-profile may create only user identities. Any other kind gets 403 `service_not_allowed`, and nothing is written.
+- `README.md` lists user-profile in the stack table, the install line, `dev.sh` and the E2E coverage. `FEATURES.md` says how platform versions count merged plans.
+
 ## [0.3.0-alpha.5] - 2027-01-01
 
 Plan 4a, Task 5: family delegates.
@@ -350,6 +362,7 @@ This is the Plan 1 foundation: the service framework, the API gateway, and the e
   - internal APIs are blocked, and headers that clients could spoof are stripped.
 - Tooling: a local runner (`scripts/dev.sh`), cross-service end-to-end tests and CI.
 
+[0.3.0-alpha.6]: https://github.com/mrachariyaai/aalai_user_management-/compare/v0.3.0-alpha.5...v0.3.0-alpha.6
 [0.3.0-alpha.5]: https://github.com/mrachariyaai/aalai_user_management-/compare/v0.3.0-alpha.4...v0.3.0-alpha.5
 [0.3.0-alpha.4]: https://github.com/mrachariyaai/aalai_user_management-/compare/v0.3.0-alpha.3...v0.3.0-alpha.4
 [0.3.0-alpha.3]: https://github.com/mrachariyaai/aalai_user_management-/compare/v0.3.0-alpha.2...v0.3.0-alpha.3

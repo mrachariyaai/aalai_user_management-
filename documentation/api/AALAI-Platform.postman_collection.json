@@ -1,8 +1,8 @@
 {
   "info": {
-    "name": "AALAI Platform API (0.3.0-alpha.5)",
+    "name": "AALAI Platform API (0.3.0-alpha.6)",
     "schema": "https://schema.getpostman.com/json/collection/v2.1.0/collection.json",
-    "description": "Every API the AALAI platform serves at 0.3.0-alpha.5, built from the services' code. Dev stack only: the sign-in codes come from the dev inbox, which never runs in production.\n\n1. Run **Start here** (folder → Run). It signs a new person in with a random mobile number and keeps the access token for every other request. Run it again with `mobile` set to sign that person in again.\n2. Public and signed-in routes go through the gateway (`{{gateway}}`). Internal routes go through the dev console's proxy (`{{console}}`), which signs a service token for the calling service; its answer wraps the service's: `{status, body, elapsed_ms}`.\n3. Access tokens are short-lived: send **PF-02 Authentication → POST /v1/auth/token** to get a new pair.\n4. Requests that end sessions or remove things are in the last folder, **Remove and sign out**, so the whole collection can be run top to bottom."
+    "description": "Every API the AALAI platform serves at 0.3.0-alpha.6, built from the services' code. Dev stack only: the sign-in codes come from the dev inbox, which never runs in production.\n\n1. Run **Start here** (folder → Run). It signs a new person in with a random mobile number and keeps the access token for every other request. Run it again with `mobile` set to sign that person in again.\n2. Public and signed-in routes go through the gateway (`{{gateway}}`). Internal routes go through the dev console's proxy (`{{console}}`), which signs a service token for the calling service; its answer wraps the service's: `{status, body, elapsed_ms}`.\n3. Access tokens are short-lived: send **PF-02 Authentication → POST /v1/auth/token** to get a new pair.\n4. Requests that end sessions or remove things are in the last folder, **Remove and sign out**, so the whole collection can be run top to bottom."
   },
   "auth": {
     "type": "bearer",

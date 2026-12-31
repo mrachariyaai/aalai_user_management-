@@ -1,6 +1,6 @@
 # AALAI Platform: Feature List
 
-Platform version: **0.3.0-alpha.5** (history in [CHANGELOG.md](CHANGELOG.md))
+Platform version: **0.3.0-alpha.6** (history in [CHANGELOG.md](CHANGELOG.md))
 
 ## Versioning
 
@@ -15,13 +15,19 @@ Platform version: **0.3.0-alpha.5** (history in [CHANGELOG.md](CHANGELOG.md))
   - MAJOR stays `0` until the Phase 1 release.
 - `tests/test_versions.py` keeps all of these in step.
 
+## API reference
+
+- `documentation/api/API.md` lists every endpoint of the current version: who may call it, and what it does.
+- `documentation/api/` also holds a Postman collection and its dev environment, which walk the sign-in and each flow on the dev stack.
+- `scripts/build_api_collection.py` builds all three from the code, and `tests/test_api_collection.py` fails when they fall behind it.
+
 ## Components
 
 | Component | Feature | Version | Status | Since |
 | --- | --- | --- | --- | --- |
 | `aalai-common` | Service framework (shared library) | 0.3.1 | Active | 0.1.0 |
 | `aalai-gateway` | API gateway (the only public entry point) | 0.2.1 | Active | 0.1.0 |
-| `aalai-identity` | PF-01 Identity | 0.8.0 | Core done (Plan 2) | 0.2.0-alpha.1 |
+| `aalai-identity` | PF-01 Identity | 0.8.1 | Core done (Plan 2) | 0.2.0-alpha.1 |
 | `aalai-authentication` | PF-02 Authentication | 0.8.0 | Core done (Plan 2) | 0.2.0-alpha.7 |
 | `aalai-user-profile` | PF-03 User Profile | 0.5.0 | In progress (Plan 4a) | 0.3.0-alpha.1 |
 | `aalai-events` | PF-11 Events | 0.1.0 | Core done | 0.1.0 |
@@ -111,6 +117,7 @@ The tag in brackets is the version that added the feature: `[component version �
 - `[0.6.0 · 0.2.0-alpha.13]` Tokens issued to an application cannot register or list applications and agents, or use any `/me` route.
 - `[0.7.0 · 0.2.0]` Removing an email or mobile goes through authentication (`DELETE /v1/auth/identifiers/{id}`), which calls identity's internal endpoint; identity's public removal route is gone. The last identifier still cannot be removed.
 - `[0.8.0 · 0.3.0-alpha.4]` user-profile may create a user identity with no identifier: a guardian's minor, who cannot sign in. The internal identity lookup lists which contact types are verified, never their values.
+- `[0.8.1 · 0.3.0-alpha.6]` user-profile may create only user identities: any other kind is refused (403 `service_not_allowed`), and nothing is written.
 
 ### Dev console (`aalai-dev-console`, dev only)
 
