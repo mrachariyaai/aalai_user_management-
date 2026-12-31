@@ -7,6 +7,9 @@ universal access, notifications, events and audit.
 - Design: `documentation/design/2026-12-31-phase-1-platform-foundation-design.md`
 - Plans: `documentation/plans/`
 - Source specs: `documentation/source-specs/`
+- API reference: `documentation/api/API.md`, with a Postman collection and environment for the dev
+  stack. They are built from the code: `.venv/bin/python scripts/build_api_collection.py`, and
+  `tests/test_api_collection.py` fails when they fall behind it.
 
 ## What the stack contains now
 

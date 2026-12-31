@@ -1,0 +1,2510 @@
+{
+  "info": {
+    "name": "AALAI Platform API (0.3.0-alpha.5)",
+    "schema": "https://schema.getpostman.com/json/collection/v2.1.0/collection.json",
+    "description": "Every API the AALAI platform serves at 0.3.0-alpha.5, built from the services' code. Dev stack only: the sign-in codes come from the dev inbox, which never runs in production.\n\n1. Run **Start here** (folder → Run). It signs a new person in with a random mobile number and keeps the access token for every other request. Run it again with `mobile` set to sign that person in again.\n2. Public and signed-in routes go through the gateway (`{{gateway}}`). Internal routes go through the dev console's proxy (`{{console}}`), which signs a service token for the calling service; its answer wraps the service's: `{status, body, elapsed_ms}`.\n3. Access tokens are short-lived: send **PF-02 Authentication → POST /v1/auth/token** to get a new pair.\n4. Requests that end sessions or remove things are in the last folder, **Remove and sign out**, so the whole collection can be run top to bottom."
+  },
+  "auth": {
+    "type": "bearer",
+    "bearer": [
+      {
+        "key": "token",
+        "value": "{{access_token}}",
+        "type": "string"
+      }
+    ]
+  },
+  "variable": [
+    {
+      "key": "gateway",
+      "value": "http://127.0.0.1:8100"
+    },
+    {
+      "key": "console",
+      "value": "http://127.0.0.1:3199"
+    },
+    {
+      "key": "redirect_uri",
+      "value": "http://127.0.0.1:8765/callback"
+    },
+    {
+      "key": "subscriber",
+      "value": "user-profile"
+    },
+    {
+      "key": "allow_subscription_change",
+      "value": "no"
+    },
+    {
+      "key": "mobile",
+      "value": ""
+    },
+    {
+      "key": "email",
+      "value": ""
+    },
+    {
+      "key": "otp_id",
+      "value": ""
+    },
+    {
+      "key": "otp_code",
+      "value": ""
+    },
+    {
+      "key": "registration_token",
+      "value": ""
+    },
+    {
+      "key": "access_token",
+      "value": ""
+    },
+    {
+      "key": "refresh_token",
+      "value": ""
+    },
+    {
+      "key": "session_id",
+      "value": ""
+    },
+    {
+      "key": "other_session_id",
+      "value": ""
+    },
+    {
+      "key": "other_device_id",
+      "value": ""
+    },
+    {
+      "key": "identity_id",
+      "value": ""
+    },
+    {
+      "key": "ulid",
+      "value": ""
+    },
+    {
+      "key": "vc",
+      "value": ""
+    },
+    {
+      "key": "card_payload",
+      "value": ""
+    },
+    {
+      "key": "client_id",
+      "value": ""
+    },
+    {
+      "key": "agent_id",
+      "value": ""
+    },
+    {
+      "key": "link_id",
+      "value": ""
+    },
+    {
+      "key": "dependent_id",
+      "value": ""
+    },
+    {
+      "key": "identifier_id",
+      "value": ""
+    },
+    {
+      "key": "authenticator_id",
+      "value": ""
+    },
+    {
+      "key": "credential_id",
+      "value": ""
+    },
+    {
+      "key": "qr_session_id",
+      "value": ""
+    },
+    {
+      "key": "poll_secret",
+      "value": ""
+    },
+    {
+      "key": "qr_payload",
+      "value": ""
+    },
+    {
+      "key": "browser_access_token",
+      "value": ""
+    },
+    {
+      "key": "oauth_client_id",
+      "value": ""
+    },
+    {
+      "key": "code_verifier",
+      "value": ""
+    },
+    {
+      "key": "code_challenge",
+      "value": ""
+    },
+    {
+      "key": "oauth_state",
+      "value": ""
+    },
+    {
+      "key": "oauth_code",
+      "value": ""
+    },
+    {
+      "key": "app_access_token",
+      "value": ""
+    },
+    {
+      "key": "mfa_token",
+      "value": ""
+    },
+    {
+      "key": "recovery_code",
+      "value": ""
+    },
+    {
+      "key": "new_identity_id",
+      "value": ""
+    },
+    {
+      "key": "internal_email",
+      "value": ""
+    },
+    {
+      "key": "internal_email_2",
+      "value": ""
+    },
+    {
+      "key": "external_id",
+      "value": ""
+    },
+    {
+      "key": "invite_id",
+      "value": ""
+    },
+    {
+      "key": "invite_code",
+      "value": ""
+    },
+    {
+      "key": "delegate_email",
+      "value": ""
+    },
+    {
+      "key": "delegate_otp_id",
+      "value": ""
+    },
+    {
+      "key": "delegate_otp_code",
+      "value": ""
+    },
+    {
+      "key": "delegate_registration_token",
+      "value": ""
+    },
+    {
+      "key": "delegate_access_token",
+      "value": ""
+    },
+    {
+      "key": "delegation_link_id",
+      "value": ""
+    }
+  ],
+  "item": [
+    {
+      "name": "Start here: sign in (dev)",
+      "item": [
+        {
+          "name": "1. Send a sign-in code to your mobile",
+          "request": {
+            "method": "POST",
+            "header": [],
+            "url": "{{gateway}}/v1/auth/otp/send",
+            "description": "The same answer whether or not the destination has an account: identity is never asked. A code for ``recovery`` needs a live MFA token (401 ``recovery_failed`` otherwise) and works only with it. It is sent to whichever destination is named, alike: only another verified identifier of the token's account than its first factor recovers the account with it. Limits (``otp.OtpLimits``) are 429 ``rate_limited``, alike for every limit and every destination; the destination's cap for every IP together raises ``security.detected`` ``otp_flood`` (high).\n\n**Who may call:** Public: no token.",
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"channel\": \"mobile\",\n  \"destination\": \"{{mobile}}\",\n  \"purpose\": \"signin\"\n}",
+              "options": {
+                "raw": {
+                  "language": "json"
+                }
+              }
+            },
+            "auth": {
+              "type": "noauth"
+            }
+          },
+          "event": [
+            {
+              "listen": "prerequest",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "if (!pm.variables.get(\"mobile\")) {",
+                  "  let n = \"+9198\";",
+                  "  for (let i = 0; i < 8; i++) n += Math.floor(Math.random() * 10);",
+                  "  pm.collectionVariables.set(\"mobile\", n);  // dev stack only: the code goes to the dev inbox, not to a phone",
+                  "}"
+                ]
+              }
+            },
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "const j = pm.response.json();",
+                  "if (j.otp_id) pm.collectionVariables.set(\"otp_id\", j.otp_id);"
+                ]
+              }
+            }
+          ]
+        },
+        {
+          "name": "2. Read the code from the dev inbox",
+          "request": {
+            "method": "POST",
+            "header": [],
+            "url": "{{gateway}}/v1/auth/dev/inbox",
+            "description": "Development only: the codes sent to a destination in the last hour, newest first. A destination with an ``@`` is an email address, anything else a mobile number.\n\n**Who may call:** Public: no token.",
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"destination\": \"{{mobile}}\"\n}",
+              "options": {
+                "raw": {
+                  "language": "json"
+                }
+              }
+            },
+            "auth": {
+              "type": "noauth"
+            }
+          },
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "const codes = pm.response.json().codes || [];  // newest first",
+                  "if (codes.length) pm.collectionVariables.set(\"otp_code\", codes[0].code);"
+                ]
+              }
+            }
+          ]
+        },
+        {
+          "name": "3. Verify the code",
+          "request": {
+            "method": "POST",
+            "header": [],
+            "url": "{{gateway}}/v1/auth/otp/verify",
+            "description": "Sign in with a code sent for ``signin``; a destination with no account gets a registration token. An account with a TOTP in use gets ``mfa_required`` and an MFA token instead of a session; one holding a passkey but no TOTP gets its session and a recovery-only MFA token beside it.\n\n**Who may call:** Public: no token.",
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"otp_id\": \"{{otp_id}}\",\n  \"code\": \"{{otp_code}}\"\n}",
+              "options": {
+                "raw": {
+                  "language": "json"
+                }
+              }
+            },
+            "auth": {
+              "type": "noauth"
+            }
+          },
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "const j = pm.response.json();",
+                  "for (const k of [\"access_token\", \"refresh_token\", \"session_id\"]) if (j[k]) pm.collectionVariables.set(k, j[k]);",
+                  "pm.collectionVariables.set(\"registration_token\", j.registration_token || \"\");",
+                  "// With a TOTP in use the answer is {\"status\": \"mfa_required\", \"mfa_token\"}: see POST /v1/auth/mfa/verify.",
+                  "pm.collectionVariables.set(\"mfa_token\", j.mfa_token || \"\");"
+                ]
+              }
+            }
+          ]
+        },
+        {
+          "name": "4. Register (new people only)",
+          "request": {
+            "method": "POST",
+            "header": [],
+            "url": "{{gateway}}/v1/users/register",
+            "description": "Create the person's identity with the identifier their registration token proves, and sign in.\n\n**Who may call:** Public: no token.",
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"registration_token\": \"{{registration_token}}\",\n  \"accept_terms\": true\n}",
+              "options": {
+                "raw": {
+                  "language": "json"
+                }
+              }
+            },
+            "auth": {
+              "type": "noauth"
+            }
+          },
+          "event": [
+            {
+              "listen": "prerequest",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "// Someone who already has an account was signed in by the previous request.",
+                  "if (!pm.collectionVariables.get(\"registration_token\")) pm.execution.skipRequest();"
+                ]
+              }
+            },
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "const j = pm.response.json();",
+                  "for (const k of [\"access_token\", \"refresh_token\", \"session_id\"]) if (j[k]) pm.collectionVariables.set(k, j[k]);",
+                  "if (pm.response.code === 201) pm.collectionVariables.set(\"registration_token\", \"\");"
+                ]
+              }
+            }
+          ]
+        },
+        {
+          "name": "5. Who am I",
+          "request": {
+            "method": "GET",
+            "header": [],
+            "url": "{{gateway}}/v1/identity/me",
+            "description": "The person's identity and their identifiers, masked. Identifiers are added and removed through authentication (``/v1/auth/identifiers``): each signs in and recovers the account.\n\n**Who may call:** The signed-in person (Bearer token)."
+          },
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "const j = pm.response.json();",
+                  "if (j.id) {",
+                  "  pm.collectionVariables.set(\"identity_id\", j.id);",
+                  "  pm.collectionVariables.set(\"ulid\", j.id.slice(j.id.indexOf(\"_\") + 1));  // the AALAI ID without its prefix",
+                  "}"
+                ]
+              }
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "name": "PF-01 Identity",
+      "item": [
+        {
+          "name": "GET /.well-known/did.json",
+          "request": {
+            "method": "GET",
+            "header": [],
+            "url": "{{gateway}}/.well-known/did.json",
+            "description": "The platform's DID document (did:web): the public keys that verify the credentials and cards AALAI signs.\n\n**Who may call:** Public: no token.",
+            "auth": {
+              "type": "noauth"
+            }
+          }
+        },
+        {
+          "name": "GET /id/{ulid}/did.json",
+          "request": {
+            "method": "GET",
+            "header": [],
+            "url": "{{gateway}}/id/{{ulid}}/did.json",
+            "description": "A person's or business's DID document (did:web), with the encryption key they published, if any. 410 once the identity is deleted.\n\n**Who may call:** Public: no token.",
+            "auth": {
+              "type": "noauth"
+            }
+          }
+        },
+        {
+          "name": "GET /v1/identity/me",
+          "request": {
+            "method": "GET",
+            "header": [],
+            "url": "{{gateway}}/v1/identity/me",
+            "description": "The person's identity and their identifiers, masked. Identifiers are added and removed through authentication (``/v1/auth/identifiers``): each signs in and recovers the account.\n\n**Who may call:** The signed-in person (Bearer token)."
+          },
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "const j = pm.response.json();",
+                  "if (j.id) {",
+                  "  pm.collectionVariables.set(\"identity_id\", j.id);",
+                  "  pm.collectionVariables.set(\"ulid\", j.id.slice(j.id.indexOf(\"_\") + 1));  // the AALAI ID without its prefix",
+                  "}"
+                ]
+              }
+            }
+          ]
+        },
+        {
+          "name": "GET /v1/identity/me/devices",
+          "request": {
+            "method": "GET",
+            "header": [],
+            "url": "{{gateway}}/v1/identity/me/devices",
+            "description": "The devices the person is signed in on, oldest first.\n\n**Who may call:** The signed-in person (Bearer token)."
+          }
+        },
+        {
+          "name": "PUT /v1/identity/me/encryption-key",
+          "request": {
+            "method": "PUT",
+            "header": [],
+            "url": "{{gateway}}/v1/identity/me/encryption-key",
+            "description": "Publish the person's public encryption key (a P-256 JWK) in their DID document.\n\n**Who may call:** The signed-in person (Bearer token).\n\nThe sample is a valid P-256 public key whose private half was thrown away. Put your device's public key here.",
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"jwk\": {\n    \"kty\": \"EC\",\n    \"crv\": \"P-256\",\n    \"x\": \"7tMYyHfWwAyhKEOilCNVgheyI2xkANjqy1oMZG4BpWw\",\n    \"y\": \"nCLdakmi_SmKlpdaFuvGZfJS4DdwF3BW8PwrtKwEu8M\"\n  }\n}",
+              "options": {
+                "raw": {
+                  "language": "json"
+                }
+              }
+            }
+          }
+        },
+        {
+          "name": "GET /v1/identity/me/credentials",
+          "request": {
+            "method": "GET",
+            "header": [],
+            "url": "{{gateway}}/v1/identity/me/credentials",
+            "description": "Credentials are signed afresh on each call; none is stored.\n\n**Who may call:** The signed-in person (Bearer token)."
+          },
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "const c = pm.response.json().credentials || [];",
+                  "if (c.length) pm.collectionVariables.set(\"vc\", c[0]);"
+                ]
+              }
+            }
+          ]
+        },
+        {
+          "name": "POST /v1/identity/credentials:verify",
+          "request": {
+            "method": "POST",
+            "header": [],
+            "url": "{{gateway}}/v1/identity/credentials:verify",
+            "description": "Check a verifiable credential AALAI issued: valid or not, with its type, subject, issuer and expiry.\n\n**Who may call:** Public: no token.",
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"credential\": \"{{vc}}\"\n}",
+              "options": {
+                "raw": {
+                  "language": "json"
+                }
+              }
+            },
+            "auth": {
+              "type": "noauth"
+            }
+          }
+        },
+        {
+          "name": "GET /v1/identity/me/card",
+          "request": {
+            "method": "GET",
+            "header": [],
+            "url": "{{gateway}}/v1/identity/me/card",
+            "description": "The person's AALAI card: their AALAI ID, DID and verified contact types, as a signed QR payload and an NFC link.\n\n**Who may call:** The signed-in person (Bearer token)."
+          },
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "const j = pm.response.json();",
+                  "if (j.qr_payload) pm.collectionVariables.set(\"card_payload\", j.qr_payload);"
+                ]
+              }
+            }
+          ]
+        },
+        {
+          "name": "POST /v1/identity/card:verify",
+          "request": {
+            "method": "POST",
+            "header": [],
+            "url": "{{gateway}}/v1/identity/card:verify",
+            "description": "Check a card's QR payload: valid or not, and whose card it is.\n\n**Who may call:** Public: no token.",
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"payload\": \"{{card_payload}}\"\n}",
+              "options": {
+                "raw": {
+                  "language": "json"
+                }
+              }
+            },
+            "auth": {
+              "type": "noauth"
+            }
+          }
+        },
+        {
+          "name": "GET /v1/applications",
+          "request": {
+            "method": "GET",
+            "header": [],
+            "url": "{{gateway}}/v1/applications",
+            "description": "The applications (OAuth clients) the person registered.\n\n**Who may call:** The signed-in person (Bearer token)."
+          },
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "const a = pm.response.json();",
+                  "if (Array.isArray(a) && a.length && !pm.collectionVariables.get(\"client_id\"))",
+                  "  pm.collectionVariables.set(\"client_id\", a[0].client_id);"
+                ]
+              }
+            }
+          ]
+        },
+        {
+          "name": "POST /v1/applications",
+          "request": {
+            "method": "POST",
+            "header": [],
+            "url": "{{gateway}}/v1/applications",
+            "description": "Register an application the person owns: a public client, or a confidential one with its public key and a key proof.\n\n**Who may call:** The signed-in person (Bearer token).\n\nA public client with a loopback redirect URI. A confidential client also sends its public key and a key proof, made with the dev console's Key proof tool.",
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"name\": \"Demo app\",\n  \"client_type\": \"public\",\n  \"redirect_uris\": [\n    \"http://127.0.0.1:8765/callback\"\n  ]\n}",
+              "options": {
+                "raw": {
+                  "language": "json"
+                }
+              }
+            }
+          },
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "const j = pm.response.json();",
+                  "if (j.client_id) pm.collectionVariables.set(\"client_id\", j.client_id);"
+                ]
+              }
+            }
+          ]
+        },
+        {
+          "name": "GET /v1/applications/{client_id}",
+          "request": {
+            "method": "GET",
+            "header": [],
+            "url": "{{gateway}}/v1/applications/{{client_id}}",
+            "description": "One of the person's applications.\n\n**Who may call:** The signed-in person (Bearer token)."
+          }
+        },
+        {
+          "name": "GET /v1/agents",
+          "request": {
+            "method": "GET",
+            "header": [],
+            "url": "{{gateway}}/v1/agents",
+            "description": "The agents the person registered.\n\n**Who may call:** The signed-in person (Bearer token)."
+          },
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "const a = pm.response.json();",
+                  "if (Array.isArray(a) && a.length && !pm.collectionVariables.get(\"agent_id\"))",
+                  "  pm.collectionVariables.set(\"agent_id\", a[0].agent_id || a[0].id);"
+                ]
+              }
+            }
+          ]
+        },
+        {
+          "name": "POST /v1/agents",
+          "request": {
+            "method": "POST",
+            "header": [],
+            "url": "{{gateway}}/v1/agents",
+            "description": "Register an agent the person owns, with its public signing and encryption keys and a key proof.\n\n**Who may call:** The signed-in person (Bearer token).\n\nNeeds the agent's public signing and encryption keys (P-256 JWKs) and a key proof signed with the signing key: the dev console's Key proof tool (http://127.0.0.1:3199) makes the key and signs the proof.",
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"name\": \"Demo agent\",\n  \"description\": \"Books appointments\",\n  \"signing_jwk\": {\n    \"kty\": \"EC\",\n    \"crv\": \"P-256\",\n    \"x\": \"7tMYyHfWwAyhKEOilCNVgheyI2xkANjqy1oMZG4BpWw\",\n    \"y\": \"nCLdakmi_SmKlpdaFuvGZfJS4DdwF3BW8PwrtKwEu8M\"\n  },\n  \"encryption_jwk\": {\n    \"kty\": \"EC\",\n    \"crv\": \"P-256\",\n    \"x\": \"7tMYyHfWwAyhKEOilCNVgheyI2xkANjqy1oMZG4BpWw\",\n    \"y\": \"nCLdakmi_SmKlpdaFuvGZfJS4DdwF3BW8PwrtKwEu8M\"\n  },\n  \"key_proof\": \"paste a key proof here\"\n}",
+              "options": {
+                "raw": {
+                  "language": "json"
+                }
+              }
+            }
+          },
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "const j = pm.response.json();",
+                  "if (j.agent_id) pm.collectionVariables.set(\"agent_id\", j.agent_id);"
+                ]
+              }
+            }
+          ]
+        },
+        {
+          "name": "GET /v1/agents/{agent_id}",
+          "request": {
+            "method": "GET",
+            "header": [],
+            "url": "{{gateway}}/v1/agents/{{agent_id}}",
+            "description": "One of the person's agents.\n\n**Who may call:** The signed-in person (Bearer token)."
+          }
+        },
+        {
+          "name": "Internal (through the dev console)",
+          "item": [
+            {
+              "name": "POST /internal/v1/identities",
+              "request": {
+                "method": "POST",
+                "header": [],
+                "url": "{{console}}/api/call",
+                "description": "A new identity. user-profile creates a guardian's minor: a person with no identifier, so with no way to sign in. It may create nothing else.\n\n**Who may call:** Internal: authentication, business-profile, user-profile.\n\nauthentication creates a new person with the identifier a code proved; user-profile creates a guardian's minor, with none. The internal requests below work on the identity this one makes, not on you.\n\nSent through the dev console's proxy, which signs a service token as \"authentication\". The gateway refuses /internal paths.",
+                "body": {
+                  "mode": "raw",
+                  "raw": "{\n  \"target\": \"identity\",\n  \"method\": \"POST\",\n  \"path\": \"/internal/v1/identities\",\n  \"body\": {\n    \"kind\": \"user\",\n    \"identifier\": {\n      \"type\": \"email\",\n      \"value\": \"{{internal_email}}\"\n    }\n  },\n  \"as\": \"authentication\"\n}",
+                  "options": {
+                    "raw": {
+                      "language": "json"
+                    }
+                  }
+                },
+                "auth": {
+                  "type": "noauth"
+                }
+              },
+              "event": [
+                {
+                  "listen": "prerequest",
+                  "script": {
+                    "type": "text/javascript",
+                    "exec": [
+                      "pm.collectionVariables.set(\"internal_email\", \"dev-internal-\" + Date.now() + \"@example.test\");"
+                    ]
+                  }
+                },
+                {
+                  "listen": "test",
+                  "script": {
+                    "type": "text/javascript",
+                    "exec": [
+                      "const j = pm.response.json();  // the console wraps the answer: {status, body}",
+                      "pm.test(\"identity answered \" + j.status, () => pm.expect(j.status).to.be.within(200, 299));",
+                      "if (j.body && j.body.id) pm.collectionVariables.set(\"new_identity_id\", j.body.id);"
+                    ]
+                  }
+                }
+              ]
+            },
+            {
+              "name": "POST /internal/v1/identifiers:lookup",
+              "request": {
+                "method": "POST",
+                "header": [],
+                "url": "{{console}}/api/call",
+                "description": "Which identity holds a mobile number or email address, and its status.\n\n**Who may call:** Internal: authentication.\n\nSent through the dev console's proxy, which signs a service token as \"authentication\". The gateway refuses /internal paths.",
+                "body": {
+                  "mode": "raw",
+                  "raw": "{\n  \"target\": \"identity\",\n  \"method\": \"POST\",\n  \"path\": \"/internal/v1/identifiers:lookup\",\n  \"body\": {\n    \"type\": \"mobile\",\n    \"value\": \"{{mobile}}\"\n  },\n  \"as\": \"authentication\"\n}",
+                  "options": {
+                    "raw": {
+                      "language": "json"
+                    }
+                  }
+                },
+                "auth": {
+                  "type": "noauth"
+                }
+              },
+              "event": [
+                {
+                  "listen": "test",
+                  "script": {
+                    "type": "text/javascript",
+                    "exec": [
+                      "const j = pm.response.json();  // the console wraps the answer: {status, body}",
+                      "pm.test(\"identity answered \" + j.status, () => pm.expect(j.status).to.be.within(200, 299));"
+                    ]
+                  }
+                }
+              ]
+            },
+            {
+              "name": "POST /internal/v1/identities/{identity_id}/identifiers",
+              "request": {
+                "method": "POST",
+                "header": [],
+                "url": "{{console}}/api/call",
+                "description": "Add a mobile number or email address to an identity.\n\n**Who may call:** Internal: authentication.\n\nauthentication calls this only after a code has proved the identifier.\n\nSent through the dev console's proxy, which signs a service token as \"authentication\". The gateway refuses /internal paths.",
+                "body": {
+                  "mode": "raw",
+                  "raw": "{\n  \"target\": \"identity\",\n  \"method\": \"POST\",\n  \"path\": \"/internal/v1/identities/{{new_identity_id}}/identifiers\",\n  \"body\": {\n    \"type\": \"email\",\n    \"value\": \"{{internal_email_2}}\"\n  },\n  \"as\": \"authentication\"\n}",
+                  "options": {
+                    "raw": {
+                      "language": "json"
+                    }
+                  }
+                },
+                "auth": {
+                  "type": "noauth"
+                }
+              },
+              "event": [
+                {
+                  "listen": "prerequest",
+                  "script": {
+                    "type": "text/javascript",
+                    "exec": [
+                      "pm.collectionVariables.set(\"internal_email_2\", \"dev-internal-\" + Date.now() + \"-2@example.test\");"
+                    ]
+                  }
+                },
+                {
+                  "listen": "test",
+                  "script": {
+                    "type": "text/javascript",
+                    "exec": [
+                      "const j = pm.response.json();  // the console wraps the answer: {status, body}",
+                      "pm.test(\"identity answered \" + j.status, () => pm.expect(j.status).to.be.within(200, 299));",
+                      "if (j.body && j.body.credential_id) pm.collectionVariables.set(\"credential_id\", j.body.credential_id);"
+                    ]
+                  }
+                }
+              ]
+            },
+            {
+              "name": "DELETE /internal/v1/identities/{identity_id}/identifiers/{credential_id}",
+              "request": {
+                "method": "POST",
+                "header": [],
+                "url": "{{console}}/api/call",
+                "description": "Remove one of the identity's identifiers: ``{\"type\"}`` of the one removed. Each identifier signs in and recovers the account, so removing one is a factor change: the person asks authentication (``DELETE /v1/auth/identifiers/{id}``), which guards it. 404 if the identifier is not this identity's; 409 ``last_identifier`` for its last one. A removed primary is replaced by the oldest remaining identifier of its type.\n\n**Who may call:** Internal: authentication.\n\nAn identity keeps at least one identifier (409 last_identifier).\n\nSent through the dev console's proxy, which signs a service token as \"authentication\". The gateway refuses /internal paths.",
+                "body": {
+                  "mode": "raw",
+                  "raw": "{\n  \"target\": \"identity\",\n  \"method\": \"DELETE\",\n  \"path\": \"/internal/v1/identities/{{new_identity_id}}/identifiers/{{credential_id}}\",\n  \"body\": null,\n  \"as\": \"authentication\"\n}",
+                  "options": {
+                    "raw": {
+                      "language": "json"
+                    }
+                  }
+                },
+                "auth": {
+                  "type": "noauth"
+                }
+              },
+              "event": [
+                {
+                  "listen": "test",
+                  "script": {
+                    "type": "text/javascript",
+                    "exec": [
+                      "const j = pm.response.json();  // the console wraps the answer: {status, body}",
+                      "pm.test(\"identity answered \" + j.status, () => pm.expect(j.status).to.be.within(200, 299));"
+                    ]
+                  }
+                }
+              ]
+            },
+            {
+              "name": "POST /internal/v1/identities/{identity_id}/devices:touch",
+              "request": {
+                "method": "POST",
+                "header": [],
+                "url": "{{console}}/api/call",
+                "description": "Record a sign-in on a device: a new device gets an id and a device token, shown once.\n\n**Who may call:** Internal: authentication.\n\nSent through the dev console's proxy, which signs a service token as \"authentication\". The gateway refuses /internal paths.",
+                "body": {
+                  "mode": "raw",
+                  "raw": "{\n  \"target\": \"identity\",\n  \"method\": \"POST\",\n  \"path\": \"/internal/v1/identities/{{new_identity_id}}/devices:touch\",\n  \"body\": {\n    \"name\": \"Postman\",\n    \"platform\": \"dev\"\n  },\n  \"as\": \"authentication\"\n}",
+                  "options": {
+                    "raw": {
+                      "language": "json"
+                    }
+                  }
+                },
+                "auth": {
+                  "type": "noauth"
+                }
+              },
+              "event": [
+                {
+                  "listen": "test",
+                  "script": {
+                    "type": "text/javascript",
+                    "exec": [
+                      "const j = pm.response.json();  // the console wraps the answer: {status, body}",
+                      "pm.test(\"identity answered \" + j.status, () => pm.expect(j.status).to.be.within(200, 299));"
+                    ]
+                  }
+                }
+              ]
+            },
+            {
+              "name": "POST /internal/v1/external-links:link",
+              "request": {
+                "method": "POST",
+                "header": [],
+                "url": "{{console}}/api/call",
+                "description": "Link an id in another system (an ERP or CRM customer id) to an identity.\n\n**Who may call:** Internal: any platform service.\n\nSent through the dev console's proxy, which signs a service token as \"user-profile\". The gateway refuses /internal paths.",
+                "body": {
+                  "mode": "raw",
+                  "raw": "{\n  \"target\": \"identity\",\n  \"method\": \"POST\",\n  \"path\": \"/internal/v1/external-links:link\",\n  \"body\": {\n    \"system\": \"dev_crm\",\n    \"external_id\": \"{{external_id}}\",\n    \"identity_id\": \"{{new_identity_id}}\"\n  },\n  \"as\": \"user-profile\"\n}",
+                  "options": {
+                    "raw": {
+                      "language": "json"
+                    }
+                  }
+                },
+                "auth": {
+                  "type": "noauth"
+                }
+              },
+              "event": [
+                {
+                  "listen": "prerequest",
+                  "script": {
+                    "type": "text/javascript",
+                    "exec": [
+                      "pm.collectionVariables.set(\"external_id\", \"cust-\" + Date.now());  // links once, to one person"
+                    ]
+                  }
+                },
+                {
+                  "listen": "test",
+                  "script": {
+                    "type": "text/javascript",
+                    "exec": [
+                      "const j = pm.response.json();  // the console wraps the answer: {status, body}",
+                      "pm.test(\"identity answered \" + j.status, () => pm.expect(j.status).to.be.within(200, 299));"
+                    ]
+                  }
+                }
+              ]
+            },
+            {
+              "name": "POST /internal/v1/external-links:resolve",
+              "request": {
+                "method": "POST",
+                "header": [],
+                "url": "{{console}}/api/call",
+                "description": "Which identity an id in another system is linked to.\n\n**Who may call:** Internal: any platform service.\n\nSent through the dev console's proxy, which signs a service token as \"user-profile\". The gateway refuses /internal paths.",
+                "body": {
+                  "mode": "raw",
+                  "raw": "{\n  \"target\": \"identity\",\n  \"method\": \"POST\",\n  \"path\": \"/internal/v1/external-links:resolve\",\n  \"body\": {\n    \"system\": \"dev_crm\",\n    \"external_id\": \"{{external_id}}\"\n  },\n  \"as\": \"user-profile\"\n}",
+                  "options": {
+                    "raw": {
+                      "language": "json"
+                    }
+                  }
+                },
+                "auth": {
+                  "type": "noauth"
+                }
+              },
+              "event": [
+                {
+                  "listen": "test",
+                  "script": {
+                    "type": "text/javascript",
+                    "exec": [
+                      "const j = pm.response.json();  // the console wraps the answer: {status, body}",
+                      "pm.test(\"identity answered \" + j.status, () => pm.expect(j.status).to.be.within(200, 299));"
+                    ]
+                  }
+                }
+              ]
+            },
+            {
+              "name": "GET /internal/v1/identities/{identity_id}",
+              "request": {
+                "method": "POST",
+                "header": [],
+                "url": "{{console}}/api/call",
+                "description": "``verified`` lists the types of the identity's identifiers (email, then mobile), never their values.\n\n**Who may call:** Internal: any platform service.\n\nSent through the dev console's proxy, which signs a service token as \"user-profile\". The gateway refuses /internal paths.",
+                "body": {
+                  "mode": "raw",
+                  "raw": "{\n  \"target\": \"identity\",\n  \"method\": \"GET\",\n  \"path\": \"/internal/v1/identities/{{identity_id}}\",\n  \"body\": null,\n  \"as\": \"user-profile\"\n}",
+                  "options": {
+                    "raw": {
+                      "language": "json"
+                    }
+                  }
+                },
+                "auth": {
+                  "type": "noauth"
+                }
+              },
+              "event": [
+                {
+                  "listen": "test",
+                  "script": {
+                    "type": "text/javascript",
+                    "exec": [
+                      "const j = pm.response.json();  // the console wraps the answer: {status, body}",
+                      "pm.test(\"identity answered \" + j.status, () => pm.expect(j.status).to.be.within(200, 299));"
+                    ]
+                  }
+                }
+              ]
+            },
+            {
+              "name": "GET /internal/v1/clients/{client_id}",
+              "request": {
+                "method": "POST",
+                "header": [],
+                "url": "{{console}}/api/call",
+                "description": "An application or agent as authentication needs it to sign it in: kind, status, client type, redirect URIs and keys.\n\n**Who may call:** Internal: authentication.\n\nSent through the dev console's proxy, which signs a service token as \"authentication\". The gateway refuses /internal paths.",
+                "body": {
+                  "mode": "raw",
+                  "raw": "{\n  \"target\": \"identity\",\n  \"method\": \"GET\",\n  \"path\": \"/internal/v1/clients/{{client_id}}\",\n  \"body\": null,\n  \"as\": \"authentication\"\n}",
+                  "options": {
+                    "raw": {
+                      "language": "json"
+                    }
+                  }
+                },
+                "auth": {
+                  "type": "noauth"
+                }
+              },
+              "event": [
+                {
+                  "listen": "test",
+                  "script": {
+                    "type": "text/javascript",
+                    "exec": [
+                      "const j = pm.response.json();  // the console wraps the answer: {status, body}",
+                      "pm.test(\"identity answered \" + j.status, () => pm.expect(j.status).to.be.within(200, 299));"
+                    ]
+                  }
+                }
+              ]
+            },
+            {
+              "name": "POST /internal/v1/pseudonyms:compute",
+              "request": {
+                "method": "POST",
+                "header": [],
+                "url": "{{console}}/api/call",
+                "description": "Stable pseudonyms (keyed hashes) for identities, for records that must not name the person.\n\n**Who may call:** Internal: any platform service.\n\nSent through the dev console's proxy, which signs a service token as \"user-profile\". The gateway refuses /internal paths.",
+                "body": {
+                  "mode": "raw",
+                  "raw": "{\n  \"target\": \"identity\",\n  \"method\": \"POST\",\n  \"path\": \"/internal/v1/pseudonyms:compute\",\n  \"body\": {\n    \"identity_ids\": [\n      \"{{identity_id}}\"\n    ]\n  },\n  \"as\": \"user-profile\"\n}",
+                  "options": {
+                    "raw": {
+                      "language": "json"
+                    }
+                  }
+                },
+                "auth": {
+                  "type": "noauth"
+                }
+              },
+              "event": [
+                {
+                  "listen": "test",
+                  "script": {
+                    "type": "text/javascript",
+                    "exec": [
+                      "const j = pm.response.json();  // the console wraps the answer: {status, body}",
+                      "pm.test(\"identity answered \" + j.status, () => pm.expect(j.status).to.be.within(200, 299));"
+                    ]
+                  }
+                }
+              ]
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "name": "PF-02 Authentication",
+      "item": [
+        {
+          "name": "Add an email address",
+          "item": [
+            {
+              "name": "1. Send a code to the email address",
+              "request": {
+                "method": "POST",
+                "header": [],
+                "url": "{{gateway}}/v1/auth/otp/send",
+                "description": "The same answer whether or not the destination has an account: identity is never asked. A code for ``recovery`` needs a live MFA token (401 ``recovery_failed`` otherwise) and works only with it. It is sent to whichever destination is named, alike: only another verified identifier of the token's account than its first factor recovers the account with it. Limits (``otp.OtpLimits``) are 429 ``rate_limited``, alike for every limit and every destination; the destination's cap for every IP together raises ``security.detected`` ``otp_flood`` (high).\n\n**Who may call:** Public: no token.",
+                "body": {
+                  "mode": "raw",
+                  "raw": "{\n  \"channel\": \"email\",\n  \"destination\": \"{{email}}\",\n  \"purpose\": \"add_identifier\"\n}",
+                  "options": {
+                    "raw": {
+                      "language": "json"
+                    }
+                  }
+                },
+                "auth": {
+                  "type": "noauth"
+                }
+              },
+              "event": [
+                {
+                  "listen": "prerequest",
+                  "script": {
+                    "type": "text/javascript",
+                    "exec": [
+                      "if (!pm.variables.get(\"email\")) {",
+                      "  pm.collectionVariables.set(\"email\", \"dev-\" + Date.now() + \"@example.test\");  // a reserved domain: never delivered",
+                      "}"
+                    ]
+                  }
+                },
+                {
+                  "listen": "test",
+                  "script": {
+                    "type": "text/javascript",
+                    "exec": [
+                      "const j = pm.response.json();",
+                      "if (j.otp_id) pm.collectionVariables.set(\"otp_id\", j.otp_id);"
+                    ]
+                  }
+                }
+              ]
+            },
+            {
+              "name": "2. Read the code from the dev inbox",
+              "request": {
+                "method": "POST",
+                "header": [],
+                "url": "{{gateway}}/v1/auth/dev/inbox",
+                "description": "Development only: the codes sent to a destination in the last hour, newest first. A destination with an ``@`` is an email address, anything else a mobile number.\n\n**Who may call:** Public: no token.",
+                "body": {
+                  "mode": "raw",
+                  "raw": "{\n  \"destination\": \"{{email}}\"\n}",
+                  "options": {
+                    "raw": {
+                      "language": "json"
+                    }
+                  }
+                },
+                "auth": {
+                  "type": "noauth"
+                }
+              },
+              "event": [
+                {
+                  "listen": "test",
+                  "script": {
+                    "type": "text/javascript",
+                    "exec": [
+                      "const codes = pm.response.json().codes || [];  // newest first",
+                      "if (codes.length) pm.collectionVariables.set(\"otp_code\", codes[0].code);"
+                    ]
+                  }
+                }
+              ]
+            },
+            {
+              "name": "3. Add the email address",
+              "request": {
+                "method": "POST",
+                "header": [],
+                "url": "{{gateway}}/v1/auth/identifiers",
+                "description": "Add the mobile number or email address a code sent for ``add_identifier`` proves. Each identifier signs in and recovers the account, so adding one is a factor change (``factors.guard_factor_setup``): a session of the last 600 s that is not a QR sign-in's, and MFA (or recovery) once a second factor is held. A refused session spends no code. The check is a transaction of its own: identity adds the identifier, after it.\n\n**Who may call:** The signed-in person (Bearer token).",
+                "body": {
+                  "mode": "raw",
+                  "raw": "{\n  \"otp_id\": \"{{otp_id}}\",\n  \"code\": \"{{otp_code}}\"\n}",
+                  "options": {
+                    "raw": {
+                      "language": "json"
+                    }
+                  }
+                }
+              },
+              "event": [
+                {
+                  "listen": "test",
+                  "script": {
+                    "type": "text/javascript",
+                    "exec": [
+                      "const j = pm.response.json();",
+                      "if (j.credential_id) pm.collectionVariables.set(\"identifier_id\", j.credential_id);"
+                    ]
+                  }
+                }
+              ]
+            }
+          ]
+        },
+        {
+          "name": "Sign in on another screen (QR)",
+          "item": [
+            {
+              "name": "1. The browser asks for a QR code",
+              "request": {
+                "method": "POST",
+                "header": [],
+                "url": "{{gateway}}/v1/auth/qr/session",
+                "description": "A QR session for this browser: the payload to show as a QR code, and the secret to poll with.\n\n**Who may call:** Public: no token.",
+                "body": {
+                  "mode": "raw",
+                  "raw": "{\n  \"client_id\": null\n}",
+                  "options": {
+                    "raw": {
+                      "language": "json"
+                    }
+                  }
+                },
+                "auth": {
+                  "type": "noauth"
+                }
+              },
+              "event": [
+                {
+                  "listen": "test",
+                  "script": {
+                    "type": "text/javascript",
+                    "exec": [
+                      "const j = pm.response.json();",
+                      "for (const k of [\"qr_session_id\", \"poll_secret\", \"qr_payload\"]) if (j[k]) pm.collectionVariables.set(k, j[k]);"
+                    ]
+                  }
+                }
+              ]
+            },
+            {
+              "name": "2. Your phone reads it: who is asking",
+              "request": {
+                "method": "POST",
+                "header": [],
+                "url": "{{gateway}}/v1/auth/qr/inspect",
+                "description": "Who asks to be signed in: the app, a summary of the browser, and its IP. Nothing is answered.\n\n**Who may call:** The signed-in person (Bearer token).",
+                "body": {
+                  "mode": "raw",
+                  "raw": "{\n  \"qr_payload\": \"{{qr_payload}}\"\n}",
+                  "options": {
+                    "raw": {
+                      "language": "json"
+                    }
+                  }
+                }
+              }
+            },
+            {
+              "name": "3. Your phone approves",
+              "request": {
+                "method": "POST",
+                "header": [],
+                "url": "{{gateway}}/v1/auth/qr/approve",
+                "description": "Approve or deny the sign-in a QR code asks for, as the signed-in person.\n\n**Who may call:** The signed-in person (Bearer token).",
+                "body": {
+                  "mode": "raw",
+                  "raw": "{\n  \"qr_payload\": \"{{qr_payload}}\",\n  \"decision\": \"approve\"\n}",
+                  "options": {
+                    "raw": {
+                      "language": "json"
+                    }
+                  }
+                }
+              }
+            },
+            {
+              "name": "4. The browser polls and is signed in",
+              "request": {
+                "method": "POST",
+                "header": [],
+                "url": "{{gateway}}/v1/auth/qr/poll",
+                "description": "``pending`` or ``denied``; once approved, the tokens, to this poll only. 404 ``not_found`` alike for an unknown QR session and a wrong poll secret; 410 ``qr_expired``, 410 ``qr_consumed``. A QR session is consumed before the sign-in is completed: if that then fails, the browser starts again with a new QR code, and nobody gets a second session.\n\n**Who may call:** Public: no token.",
+                "body": {
+                  "mode": "raw",
+                  "raw": "{\n  \"qr_session_id\": \"{{qr_session_id}}\",\n  \"poll_secret\": \"{{poll_secret}}\"\n}",
+                  "options": {
+                    "raw": {
+                      "language": "json"
+                    }
+                  }
+                },
+                "auth": {
+                  "type": "noauth"
+                }
+              },
+              "event": [
+                {
+                  "listen": "test",
+                  "script": {
+                    "type": "text/javascript",
+                    "exec": [
+                      "const j = pm.response.json();",
+                      "if (j.access_token) pm.collectionVariables.set(\"browser_access_token\", j.access_token);"
+                    ]
+                  }
+                }
+              ]
+            }
+          ]
+        },
+        {
+          "name": "Sign an application in (OAuth 2.0 + PKCE)",
+          "item": [
+            {
+              "name": "1. Register a public application",
+              "request": {
+                "method": "POST",
+                "header": [],
+                "url": "{{gateway}}/v1/applications",
+                "description": "Register an application the person owns: a public client, or a confidential one with its public key and a key proof.\n\n**Who may call:** The signed-in person (Bearer token).\n\nA public client with a loopback redirect URI. A confidential client also sends its public key and a key proof, made with the dev console's Key proof tool.",
+                "body": {
+                  "mode": "raw",
+                  "raw": "{\n  \"name\": \"Demo app (Postman)\",\n  \"client_type\": \"public\",\n  \"redirect_uris\": [\n    \"{{redirect_uri}}\"\n  ]\n}",
+                  "options": {
+                    "raw": {
+                      "language": "json"
+                    }
+                  }
+                }
+              },
+              "event": [
+                {
+                  "listen": "test",
+                  "script": {
+                    "type": "text/javascript",
+                    "exec": [
+                      "const j = pm.response.json();",
+                      "if (j.client_id) pm.collectionVariables.set(\"oauth_client_id\", j.client_id);"
+                    ]
+                  }
+                }
+              ]
+            },
+            {
+              "name": "2. Allow it to sign you in (PKCE)",
+              "request": {
+                "method": "POST",
+                "header": [],
+                "url": "{{gateway}}/v1/oauth/authorize",
+                "description": "The person allows ``client_id`` to sign them in: where to send their browser back, with a code.\n\n**Who may call:** The signed-in person (Bearer token).",
+                "body": {
+                  "mode": "raw",
+                  "raw": "{\n  \"client_id\": \"{{oauth_client_id}}\",\n  \"redirect_uri\": \"{{redirect_uri}}\",\n  \"response_type\": \"code\",\n  \"scope\": \"openid\",\n  \"state\": \"{{oauth_state}}\",\n  \"nonce\": \"{{$guid}}\",\n  \"code_challenge\": \"{{code_challenge}}\",\n  \"code_challenge_method\": \"S256\"\n}",
+                  "options": {
+                    "raw": {
+                      "language": "json"
+                    }
+                  }
+                }
+              },
+              "event": [
+                {
+                  "listen": "prerequest",
+                  "script": {
+                    "type": "text/javascript",
+                    "exec": [
+                      "const cryptojs = require(\"crypto-js\");",
+                      "const pick = (n) => {",
+                      "  const c = \"ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789-._~\";",
+                      "  let s = \"\";",
+                      "  for (let i = 0; i < n; i++) s += c[Math.floor(Math.random() * c.length)];",
+                      "  return s;",
+                      "};",
+                      "const verifier = pick(64);",
+                      "const challenge = cryptojs.SHA256(verifier).toString(cryptojs.enc.Base64)",
+                      "  .replace(/\\+/g, \"-\").replace(/\\//g, \"_\").replace(/=+$/, \"\");",
+                      "pm.collectionVariables.set(\"code_verifier\", verifier);",
+                      "pm.collectionVariables.set(\"code_challenge\", challenge);",
+                      "pm.collectionVariables.set(\"oauth_state\", pick(24));"
+                    ]
+                  }
+                },
+                {
+                  "listen": "test",
+                  "script": {
+                    "type": "text/javascript",
+                    "exec": [
+                      "const j = pm.response.json();",
+                      "const m = /[?&]code=([^&]+)/.exec(j.redirect_to || \"\");",
+                      "if (m) pm.collectionVariables.set(\"oauth_code\", decodeURIComponent(m[1]));"
+                    ]
+                  }
+                }
+              ]
+            },
+            {
+              "name": "3. The application exchanges the code",
+              "request": {
+                "method": "POST",
+                "header": [],
+                "url": "{{gateway}}/v1/oauth/token",
+                "description": "The OAuth 2.0 token endpoint (form-encoded): tokens for an authorization code and its PKCE verifier, a refresh token, or a confidential client's own credentials.\n\n**Who may call:** Public: no token.",
+                "body": {
+                  "mode": "urlencoded",
+                  "urlencoded": [
+                    {
+                      "key": "grant_type",
+                      "value": "authorization_code"
+                    },
+                    {
+                      "key": "code",
+                      "value": "{{oauth_code}}"
+                    },
+                    {
+                      "key": "redirect_uri",
+                      "value": "{{redirect_uri}}"
+                    },
+                    {
+                      "key": "client_id",
+                      "value": "{{oauth_client_id}}"
+                    },
+                    {
+                      "key": "code_verifier",
+                      "value": "{{code_verifier}}"
+                    }
+                  ]
+                },
+                "auth": {
+                  "type": "noauth"
+                }
+              },
+              "event": [
+                {
+                  "listen": "test",
+                  "script": {
+                    "type": "text/javascript",
+                    "exec": [
+                      "const j = pm.response.json();",
+                      "if (j.access_token) pm.collectionVariables.set(\"app_access_token\", j.access_token);"
+                    ]
+                  }
+                }
+              ]
+            },
+            {
+              "name": "4. The application asks who you are",
+              "request": {
+                "method": "GET",
+                "header": [],
+                "url": "{{gateway}}/v1/oauth/userinfo",
+                "description": "The bearer's AALAI ID and DID: the one SELF route, with logout, that an application's token reaches.\n\n**Who may call:** The signed-in person (Bearer token).",
+                "auth": {
+                  "type": "bearer",
+                  "bearer": [
+                    {
+                      "key": "token",
+                      "value": "{{app_access_token}}",
+                      "type": "string"
+                    }
+                  ]
+                }
+              }
+            }
+          ]
+        },
+        {
+          "name": "GET /.well-known/jwks.json",
+          "request": {
+            "method": "GET",
+            "header": [],
+            "url": "{{gateway}}/.well-known/jwks.json",
+            "description": "The public keys that verify AALAI access and ID tokens.\n\n**Who may call:** Public: no token.",
+            "auth": {
+              "type": "noauth"
+            }
+          }
+        },
+        {
+          "name": "GET /.well-known/openid-configuration",
+          "request": {
+            "method": "GET",
+            "header": [],
+            "url": "{{gateway}}/.well-known/openid-configuration",
+            "description": "OpenID Connect discovery: the issuer, its endpoints and what they support.\n\n**Who may call:** Public: no token.",
+            "auth": {
+              "type": "noauth"
+            }
+          }
+        },
+        {
+          "name": "POST /v1/auth/token",
+          "request": {
+            "method": "POST",
+            "header": [],
+            "url": "{{gateway}}/v1/auth/token",
+            "description": "The refresh token in the body, or the ``aalai_rt`` cookie; the next one goes back the same way.\n\n**Who may call:** Public: no token.\n\nRefresh tokens rotate: the new pair replaces the old one, which no longer works.",
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"refresh_token\": \"{{refresh_token}}\"\n}",
+              "options": {
+                "raw": {
+                  "language": "json"
+                }
+              }
+            },
+            "auth": {
+              "type": "noauth"
+            }
+          },
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "const j = pm.response.json();",
+                  "for (const k of [\"access_token\", \"refresh_token\", \"session_id\"]) if (j[k]) pm.collectionVariables.set(k, j[k]);"
+                ]
+              }
+            }
+          ]
+        },
+        {
+          "name": "GET /v1/auth/sessions",
+          "request": {
+            "method": "GET",
+            "header": [],
+            "url": "{{gateway}}/v1/auth/sessions",
+            "description": "The person's sessions that can still be used; ``current`` is the one this token belongs to.\n\n**Who may call:** The signed-in person (Bearer token)."
+          },
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "const s = pm.response.json();",
+                  "// Another session than this one, and its device if this session is on a different one: ending those",
+                  "// leaves you signed in. With no other session both stay empty, and the requests that use them answer 404.",
+                  "const current = Array.isArray(s) ? s.find((x) => x.current) : null;",
+                  "const other = Array.isArray(s) ? s.find((x) => !x.current) : null;",
+                  "pm.collectionVariables.set(\"other_session_id\", other ? other.id : \"\");",
+                  "pm.collectionVariables.set(\"other_device_id\",",
+                  "  other && current && other.device_id !== current.device_id ? other.device_id : \"\");"
+                ]
+              }
+            }
+          ]
+        },
+        {
+          "name": "POST /v1/auth/passkeys/register/options",
+          "request": {
+            "method": "POST",
+            "header": [],
+            "url": "{{gateway}}/v1/auth/passkeys/register/options",
+            "description": "Start adding a passkey: the WebAuthn options for the browser or phone.\n\n**Who may call:** The signed-in person (Bearer token)."
+          }
+        },
+        {
+          "name": "POST /v1/auth/passkeys/register/verify",
+          "request": {
+            "method": "POST",
+            "header": [],
+            "url": "{{gateway}}/v1/auth/passkeys/register/verify",
+            "description": "Finish adding a passkey with the browser's or phone's answer.\n\n**Who may call:** The signed-in person (Bearer token).\n\nA passkey needs a browser or phone (WebAuthn): the dev console's Passkeys tab does the whole ceremony.",
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"credential\": {},\n  \"name\": \"My phone\"\n}",
+              "options": {
+                "raw": {
+                  "language": "json"
+                }
+              }
+            }
+          }
+        },
+        {
+          "name": "POST /v1/auth/passkeys/login/options",
+          "request": {
+            "method": "POST",
+            "header": [],
+            "url": "{{gateway}}/v1/auth/passkeys/login/options",
+            "description": "The same answer for everyone: nobody is named, and no account is looked at.\n\n**Who may call:** Public: no token.",
+            "auth": {
+              "type": "noauth"
+            }
+          }
+        },
+        {
+          "name": "POST /v1/auth/passkeys/login/verify",
+          "request": {
+            "method": "POST",
+            "header": [],
+            "url": "{{gateway}}/v1/auth/passkeys/login/verify",
+            "description": "Sign in with the assertion a passkey made for the challenge; it names the person itself.\n\n**Who may call:** Public: no token.",
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"challenge_id\": \"string\",\n  \"credential\": {},\n  \"device\": {\n    \"device_token\": \"string\",\n    \"name\": \"string\",\n    \"platform\": \"string\",\n    \"user_agent\": \"string\"\n  },\n  \"refresh_delivery\": \"body\"\n}",
+              "options": {
+                "raw": {
+                  "language": "json"
+                }
+              }
+            },
+            "auth": {
+              "type": "noauth"
+            }
+          }
+        },
+        {
+          "name": "GET /v1/auth/authenticators",
+          "request": {
+            "method": "GET",
+            "header": [],
+            "url": "{{gateway}}/v1/auth/authenticators",
+            "description": "The person's sign-in factors besides one-time codes: passkeys, the TOTP in use, recovery codes left.\n\n**Who may call:** The signed-in person (Bearer token)."
+          },
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "const j = pm.response.json();",
+                  "const id = (j.passkeys && j.passkeys.length && j.passkeys[0].id) || (j.totp && j.totp.id);",
+                  "if (id) pm.collectionVariables.set(\"authenticator_id\", id);"
+                ]
+              }
+            }
+          ]
+        },
+        {
+          "name": "POST /v1/auth/totp/enroll",
+          "request": {
+            "method": "POST",
+            "header": [],
+            "url": "{{gateway}}/v1/auth/totp/enroll",
+            "description": "A new TOTP, in use once one of its codes confirms it. Its secret is shown here only.\n\n**Who may call:** The signed-in person (Bearer token)."
+          },
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "const j = pm.response.json();",
+                  "if (j.authenticator_id) pm.collectionVariables.set(\"authenticator_id\", j.authenticator_id);"
+                ]
+              }
+            }
+          ]
+        },
+        {
+          "name": "POST /v1/auth/totp/confirm",
+          "request": {
+            "method": "POST",
+            "header": [],
+            "url": "{{gateway}}/v1/auth/totp/confirm",
+            "description": "Put the enrolled TOTP in use with one of its codes, in place of the one in use: its status. If it is the person's first second factor, the recovery codes another session made end with it.\n\n**Who may call:** The signed-in person (Bearer token).\n\nSend the 6-digit code your authenticator app shows for the secret Enroll returned. Once it is confirmed, signing in asks for it too.",
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"code\": \"123456\"\n}",
+              "options": {
+                "raw": {
+                  "language": "json"
+                }
+              }
+            }
+          }
+        },
+        {
+          "name": "POST /v1/auth/recovery-codes",
+          "request": {
+            "method": "POST",
+            "header": [],
+            "url": "{{gateway}}/v1/auth/recovery-codes",
+            "description": "Ten new recovery codes, shown here only, in place of the codes left. Once a second factor is held, by a multi-factor or recovery session, or by the session that added the first second factor while it is new: the person's own setup, a first passkey and then its codes.\n\n**Who may call:** The signed-in person (Bearer token)."
+          },
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "const c = pm.response.json().codes || [];  // shown once: keep them somewhere safe",
+                  "if (c.length) pm.collectionVariables.set(\"recovery_code\", c[0]);"
+                ]
+              }
+            }
+          ]
+        },
+        {
+          "name": "POST /v1/auth/mfa/verify",
+          "request": {
+            "method": "POST",
+            "header": [],
+            "url": "{{gateway}}/v1/auth/mfa/verify",
+            "description": "Complete a sign-in that asked for a second factor, with a TOTP code or a recovery code. A recovery-only MFA token completes none: 400 ``invalid_mfa_token``, and no attempt is counted.\n\n**Who may call:** Public: no token.\n\nThe second step of a sign-in once a TOTP is in use: Verify the code answers {\"status\": \"mfa_required\", \"mfa_token\"}, and the collection keeps the token.",
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"mfa_token\": \"{{mfa_token}}\",\n  \"method\": \"totp\",\n  \"code\": \"123456\"\n}",
+              "options": {
+                "raw": {
+                  "language": "json"
+                }
+              }
+            },
+            "auth": {
+              "type": "noauth"
+            }
+          }
+        },
+        {
+          "name": "GET /v1/oauth/authorize",
+          "request": {
+            "method": "GET",
+            "header": [],
+            "url": "{{gateway}}/v1/oauth/authorize?client_id={{oauth_client_id}}&redirect_uri={{redirect_uri}}&response_type=code&scope=openid&state={{oauth_state}}&code_challenge={{code_challenge}}&code_challenge_method=S256",
+            "description": "On to AALAI Access, which asks the signed-in person; the query is passed on as it came.\n\n**Who may call:** Public: no token.\n\nSends the browser on to AALAI Access (a later plan). The request does not follow the redirect, so you can read where it points.",
+            "auth": {
+              "type": "noauth"
+            }
+          },
+          "protocolProfileBehavior": {
+            "followRedirects": false
+          }
+        }
+      ]
+    },
+    {
+      "name": "PF-03 User Profile",
+      "item": [
+        {
+          "name": "Family delegates (two people)",
+          "item": [
+            {
+              "name": "1. Invite a family delegate",
+              "request": {
+                "method": "POST",
+                "header": [],
+                "url": "{{gateway}}/v1/users/me/delegations",
+                "description": "A one-time code for the person the caller chooses as a family delegate. It is shown here, and never again.\n\n**Who may call:** The signed-in person (Bearer token).\n\nThe code is in this answer only: it works once, within 72 hours. Give it to the person you trust, who accepts it signed in as themselves. Up to 10 delegates and 10 open invites.",
+                "body": {
+                  "mode": "raw",
+                  "raw": "{}",
+                  "options": {
+                    "raw": {
+                      "language": "json"
+                    }
+                  }
+                }
+              },
+              "event": [
+                {
+                  "listen": "test",
+                  "script": {
+                    "type": "text/javascript",
+                    "exec": [
+                      "const j = pm.response.json();",
+                      "if (j.invite_id) pm.collectionVariables.set(\"invite_id\", j.invite_id);",
+                      "if (j.invite_code) pm.collectionVariables.set(\"invite_code\", j.invite_code);  // shown only here"
+                    ]
+                  }
+                }
+              ]
+            },
+            {
+              "name": "2. A second person signs in: send a code to their email",
+              "request": {
+                "method": "POST",
+                "header": [],
+                "url": "{{gateway}}/v1/auth/otp/send",
+                "description": "The same answer whether or not the destination has an account: identity is never asked. A code for ``recovery`` needs a live MFA token (401 ``recovery_failed`` otherwise) and works only with it. It is sent to whichever destination is named, alike: only another verified identifier of the token's account than its first factor recovers the account with it. Limits (``otp.OtpLimits``) are 429 ``rate_limited``, alike for every limit and every destination; the destination's cap for every IP together raises ``security.detected`` ``otp_flood`` (high).\n\n**Who may call:** Public: no token.",
+                "body": {
+                  "mode": "raw",
+                  "raw": "{\n  \"channel\": \"email\",\n  \"destination\": \"{{delegate_email}}\",\n  \"purpose\": \"signin\"\n}",
+                  "options": {
+                    "raw": {
+                      "language": "json"
+                    }
+                  }
+                },
+                "auth": {
+                  "type": "noauth"
+                }
+              },
+              "event": [
+                {
+                  "listen": "prerequest",
+                  "script": {
+                    "type": "text/javascript",
+                    "exec": [
+                      "pm.collectionVariables.set(\"delegate_email\", \"dev-delegate-\" + Date.now() + \"@example.test\");  // never delivered"
+                    ]
+                  }
+                },
+                {
+                  "listen": "test",
+                  "script": {
+                    "type": "text/javascript",
+                    "exec": [
+                      "const j = pm.response.json();",
+                      "if (j.otp_id) pm.collectionVariables.set(\"delegate_otp_id\", j.otp_id);"
+                    ]
+                  }
+                }
+              ]
+            },
+            {
+              "name": "3. Read their code from the dev inbox",
+              "request": {
+                "method": "POST",
+                "header": [],
+                "url": "{{gateway}}/v1/auth/dev/inbox",
+                "description": "Development only: the codes sent to a destination in the last hour, newest first. A destination with an ``@`` is an email address, anything else a mobile number.\n\n**Who may call:** Public: no token.",
+                "body": {
+                  "mode": "raw",
+                  "raw": "{\n  \"destination\": \"{{delegate_email}}\"\n}",
+                  "options": {
+                    "raw": {
+                      "language": "json"
+                    }
+                  }
+                },
+                "auth": {
+                  "type": "noauth"
+                }
+              },
+              "event": [
+                {
+                  "listen": "test",
+                  "script": {
+                    "type": "text/javascript",
+                    "exec": [
+                      "const codes = pm.response.json().codes || [];  // newest first",
+                      "if (codes.length) pm.collectionVariables.set(\"delegate_otp_code\", codes[0].code);"
+                    ]
+                  }
+                }
+              ]
+            },
+            {
+              "name": "4. Verify their code",
+              "request": {
+                "method": "POST",
+                "header": [],
+                "url": "{{gateway}}/v1/auth/otp/verify",
+                "description": "Sign in with a code sent for ``signin``; a destination with no account gets a registration token. An account with a TOTP in use gets ``mfa_required`` and an MFA token instead of a session; one holding a passkey but no TOTP gets its session and a recovery-only MFA token beside it.\n\n**Who may call:** Public: no token.",
+                "body": {
+                  "mode": "raw",
+                  "raw": "{\n  \"otp_id\": \"{{delegate_otp_id}}\",\n  \"code\": \"{{delegate_otp_code}}\"\n}",
+                  "options": {
+                    "raw": {
+                      "language": "json"
+                    }
+                  }
+                },
+                "auth": {
+                  "type": "noauth"
+                }
+              },
+              "event": [
+                {
+                  "listen": "test",
+                  "script": {
+                    "type": "text/javascript",
+                    "exec": [
+                      "const j = pm.response.json();",
+                      "pm.collectionVariables.set(\"delegate_registration_token\", j.registration_token || \"\");"
+                    ]
+                  }
+                }
+              ]
+            },
+            {
+              "name": "5. Register them",
+              "request": {
+                "method": "POST",
+                "header": [],
+                "url": "{{gateway}}/v1/users/register",
+                "description": "Create the person's identity with the identifier their registration token proves, and sign in.\n\n**Who may call:** Public: no token.",
+                "body": {
+                  "mode": "raw",
+                  "raw": "{\n  \"registration_token\": \"{{delegate_registration_token}}\",\n  \"accept_terms\": true\n}",
+                  "options": {
+                    "raw": {
+                      "language": "json"
+                    }
+                  }
+                },
+                "auth": {
+                  "type": "noauth"
+                }
+              },
+              "event": [
+                {
+                  "listen": "test",
+                  "script": {
+                    "type": "text/javascript",
+                    "exec": [
+                      "const j = pm.response.json();",
+                      "if (j.access_token) pm.collectionVariables.set(\"delegate_access_token\", j.access_token);"
+                    ]
+                  }
+                }
+              ]
+            },
+            {
+              "name": "6. They accept your invite",
+              "request": {
+                "method": "POST",
+                "header": [],
+                "url": "{{gateway}}/v1/users/me/delegations:accept",
+                "description": "Become the family delegate of the person whose invite this code opens.\n\n**Who may call:** The signed-in person (Bearer token).\n\nSend it signed in as the person who received the code. Your own code is refused (409 cannot_delegate_to_self); an unknown, used, cancelled or expired code answers 404.",
+                "body": {
+                  "mode": "raw",
+                  "raw": "{\n  \"invite_code\": \"{{invite_code}}\"\n}",
+                  "options": {
+                    "raw": {
+                      "language": "json"
+                    }
+                  }
+                },
+                "auth": {
+                  "type": "bearer",
+                  "bearer": [
+                    {
+                      "key": "token",
+                      "value": "{{delegate_access_token}}",
+                      "type": "string"
+                    }
+                  ]
+                }
+              },
+              "event": [
+                {
+                  "listen": "test",
+                  "script": {
+                    "type": "text/javascript",
+                    "exec": [
+                      "const j = pm.response.json();",
+                      "if (j.link_id) pm.collectionVariables.set(\"delegation_link_id\", j.link_id);"
+                    ]
+                  }
+                }
+              ]
+            },
+            {
+              "name": "7. You see your delegate",
+              "request": {
+                "method": "GET",
+                "header": [],
+                "url": "{{gateway}}/v1/users/me/delegations",
+                "description": "The caller's delegates, the people the caller is a delegate of, and the caller's open invites, never a code.\n\n**Who may call:** The signed-in person (Bearer token)."
+              }
+            },
+            {
+              "name": "8. They see you",
+              "request": {
+                "method": "GET",
+                "header": [],
+                "url": "{{gateway}}/v1/users/me/delegations",
+                "description": "The caller's delegates, the people the caller is a delegate of, and the caller's open invites, never a code.\n\n**Who may call:** The signed-in person (Bearer token).",
+                "auth": {
+                  "type": "bearer",
+                  "bearer": [
+                    {
+                      "key": "token",
+                      "value": "{{delegate_access_token}}",
+                      "type": "string"
+                    }
+                  ]
+                }
+              }
+            },
+            {
+              "name": "9. End the delegation (you revoke it)",
+              "request": {
+                "method": "DELETE",
+                "header": [],
+                "url": "{{gateway}}/v1/users/me/delegations/{{delegation_link_id}}",
+                "description": "End a delegation the caller is on (its ``dep_`` ID), or cancel an open invite of the caller's (its ``dli_`` ID). 404 for any other ID, a malformed one included.\n\n**Who may call:** The signed-in person (Bearer token).\n\nA `dli_` ID cancels an open invite. A `dep_` ID ends a family delegation: the adult revokes it, or the delegate resigns. Any other ID answers 404."
+              }
+            },
+            {
+              "name": "10. Invite again",
+              "request": {
+                "method": "POST",
+                "header": [],
+                "url": "{{gateway}}/v1/users/me/delegations",
+                "description": "A one-time code for the person the caller chooses as a family delegate. It is shown here, and never again.\n\n**Who may call:** The signed-in person (Bearer token).\n\nThe code is in this answer only: it works once, within 72 hours. Give it to the person you trust, who accepts it signed in as themselves. Up to 10 delegates and 10 open invites.",
+                "body": {
+                  "mode": "raw",
+                  "raw": "{}",
+                  "options": {
+                    "raw": {
+                      "language": "json"
+                    }
+                  }
+                }
+              },
+              "event": [
+                {
+                  "listen": "test",
+                  "script": {
+                    "type": "text/javascript",
+                    "exec": [
+                      "const j = pm.response.json();",
+                      "if (j.invite_id) pm.collectionVariables.set(\"invite_id\", j.invite_id);",
+                      "if (j.invite_code) pm.collectionVariables.set(\"invite_code\", j.invite_code);  // shown only here"
+                    ]
+                  }
+                }
+              ]
+            },
+            {
+              "name": "11. Cancel that invite",
+              "request": {
+                "method": "DELETE",
+                "header": [],
+                "url": "{{gateway}}/v1/users/me/delegations/{{invite_id}}",
+                "description": "End a delegation the caller is on (its ``dep_`` ID), or cancel an open invite of the caller's (its ``dli_`` ID). 404 for any other ID, a malformed one included.\n\n**Who may call:** The signed-in person (Bearer token).\n\nA `dli_` ID cancels an open invite. A `dep_` ID ends a family delegation: the adult revokes it, or the delegate resigns. Any other ID answers 404."
+              }
+            }
+          ]
+        },
+        {
+          "name": "GET /v1/users/me",
+          "request": {
+            "method": "GET",
+            "header": [],
+            "url": "{{gateway}}/v1/users/me",
+            "description": "The person's account. Created here if their registration has not arrived (or never will).\n\n**Who may call:** The signed-in person (Bearer token)."
+          }
+        },
+        {
+          "name": "PATCH /v1/users/me",
+          "request": {
+            "method": "PATCH",
+            "header": [],
+            "url": "{{gateway}}/v1/users/me",
+            "description": "Change the person's display name or preferred language.\n\n**Who may call:** The signed-in person (Bearer token).",
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"display_name\": \"Priya Raman\",\n  \"preferred_language\": \"ta-IN\"\n}",
+              "options": {
+                "raw": {
+                  "language": "json"
+                }
+              }
+            }
+          }
+        },
+        {
+          "name": "PATCH /v1/users/me/preferences",
+          "request": {
+            "method": "PATCH",
+            "header": [],
+            "url": "{{gateway}}/v1/users/me/preferences",
+            "description": "Change how the person is reached: channels, quiet hours, and the optional notices they opt out of (security notices always deliver).\n\n**Who may call:** The signed-in person (Bearer token).",
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"channels\": [\n    \"in_app\",\n    \"sms\"\n  ],\n  \"quiet_hours\": {\n    \"start\": \"22:00\",\n    \"end\": \"07:00\",\n    \"timezone\": \"Asia/Kolkata\"\n  },\n  \"notification_opt_outs\": [\n    \"marketing\"\n  ]\n}",
+              "options": {
+                "raw": {
+                  "language": "json"
+                }
+              }
+            }
+          }
+        },
+        {
+          "name": "POST /v1/users/me/dependents",
+          "request": {
+            "method": "POST",
+            "header": [
+              {
+                "key": "Idempotency-Key",
+                "value": "{{$guid}}"
+              }
+            ],
+            "url": "{{gateway}}/v1/users/me/dependents",
+            "description": "Add a minor: identity mints their AALAI ID, with no identifier, and the caller becomes their guardian. 201 with the new link, or 200 with the link that an earlier request with the same Idempotency-Key made.\n\n**Who may call:** The signed-in person (Bearer token).\n\nThe guardian needs a verified mobile number (\"Start here\" signs in with one). The Idempotency-Key is new on each send: send the same key again and you get the same dependent, not a second one.",
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"display_name\": \"Aarav\",\n  \"preferred_language\": \"ta-IN\",\n  \"guardian_evidence\": {\n    \"method\": \"self_declaration\",\n    \"adult\": true,\n    \"guardian\": true\n  }\n}",
+              "options": {
+                "raw": {
+                  "language": "json"
+                }
+              }
+            }
+          },
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "const j = pm.response.json();",
+                  "if (j.link_id) pm.collectionVariables.set(\"link_id\", j.link_id);",
+                  "if (j.dependent) pm.collectionVariables.set(\"dependent_id\", j.dependent.aalai_id);"
+                ]
+              }
+            }
+          ]
+        },
+        {
+          "name": "GET /v1/users/me/dependents",
+          "request": {
+            "method": "GET",
+            "header": [],
+            "url": "{{gateway}}/v1/users/me/dependents",
+            "description": "The minors the caller is the guardian of, in the order they were added.\n\n**Who may call:** The signed-in person (Bearer token)."
+          },
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "const d = pm.response.json().dependents || [];",
+                  "if (d.length && !pm.collectionVariables.get(\"link_id\")) pm.collectionVariables.set(\"link_id\", d[0].link_id);"
+                ]
+              }
+            }
+          ]
+        },
+        {
+          "name": "PATCH /v1/users/me/dependents/{link_id}",
+          "request": {
+            "method": "PATCH",
+            "header": [],
+            "url": "{{gateway}}/v1/users/me/dependents/{{link_id}}",
+            "description": "Edit the account of a minor the caller is the guardian of. 404 for a link that is not the caller's, is no longer active or is not a guardian link.\n\n**Who may call:** The signed-in person (Bearer token).",
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"display_name\": \"Aarav R\"\n}",
+              "options": {
+                "raw": {
+                  "language": "json"
+                }
+              }
+            }
+          }
+        },
+        {
+          "name": "GET /v1/users/me/delegations",
+          "request": {
+            "method": "GET",
+            "header": [],
+            "url": "{{gateway}}/v1/users/me/delegations",
+            "description": "The caller's delegates, the people the caller is a delegate of, and the caller's open invites, never a code.\n\n**Who may call:** The signed-in person (Bearer token)."
+          }
+        },
+        {
+          "name": "Internal (through the dev console)",
+          "item": [
+            {
+              "name": "PUT /internal/v1/vault-sections",
+              "request": {
+                "method": "POST",
+                "header": [],
+                "url": "{{console}}/api/call",
+                "description": "data-vault reports that a section of a person's vault now stands at ``version``.\n\n**Who may call:** Internal: data-vault.\n\nSent through the dev console's proxy, which signs a service token as \"data-vault\". The gateway refuses /internal paths.",
+                "body": {
+                  "mode": "raw",
+                  "raw": "{\n  \"target\": \"user-profile\",\n  \"method\": \"PUT\",\n  \"path\": \"/internal/v1/vault-sections\",\n  \"body\": {\n    \"identity_id\": \"{{identity_id}}\",\n    \"section\": \"lifestyle\",\n    \"version\": 1\n  },\n  \"as\": \"data-vault\"\n}",
+                  "options": {
+                    "raw": {
+                      "language": "json"
+                    }
+                  }
+                },
+                "auth": {
+                  "type": "noauth"
+                }
+              },
+              "event": [
+                {
+                  "listen": "test",
+                  "script": {
+                    "type": "text/javascript",
+                    "exec": [
+                      "const j = pm.response.json();  // the console wraps the answer: {status, body}",
+                      "pm.test(\"user-profile answered \" + j.status, () => pm.expect(j.status).to.be.within(200, 299));"
+                    ]
+                  }
+                }
+              ]
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "name": "PF-11 Events",
+      "item": [
+        {
+          "name": "Internal (through the dev console)",
+          "item": [
+            {
+              "name": "POST /internal/v1/events:publish",
+              "request": {
+                "method": "POST",
+                "header": [],
+                "url": "{{console}}/api/call",
+                "description": "Publish events (CloudEvents) the calling service is the source of; each is queued for the services subscribed to its type.\n\n**Who may call:** Internal: any platform service.\n\nA service may publish only events it is the source of. Subscribers act on real event types (identity.deleted makes audit erase that person's details): the sample's type has no subscriber.\n\nSent through the dev console's proxy, which signs a service token as \"identity\". The gateway refuses /internal paths.",
+                "body": {
+                  "mode": "raw",
+                  "raw": "{\n  \"target\": \"events\",\n  \"method\": \"POST\",\n  \"path\": \"/internal/v1/events:publish\",\n  \"body\": {\n    \"events\": [\n      {\n        \"id\": \"{{$guid}}\",\n        \"source\": \"identity\",\n        \"type\": \"dev.collection.ping\",\n        \"data\": {}\n      }\n    ]\n  },\n  \"as\": \"identity\"\n}",
+                  "options": {
+                    "raw": {
+                      "language": "json"
+                    }
+                  }
+                },
+                "auth": {
+                  "type": "noauth"
+                }
+              },
+              "event": [
+                {
+                  "listen": "test",
+                  "script": {
+                    "type": "text/javascript",
+                    "exec": [
+                      "const j = pm.response.json();  // the console wraps the answer: {status, body}",
+                      "pm.test(\"events answered \" + j.status, () => pm.expect(j.status).to.be.within(200, 299));"
+                    ]
+                  }
+                }
+              ]
+            },
+            {
+              "name": "PUT /internal/v1/subscriptions/{subscriber}",
+              "request": {
+                "method": "POST",
+                "header": [],
+                "url": "{{console}}/api/call",
+                "description": "Set the event types a service hears: its whole list.\n\n**Who may call:** Internal: any platform service.\n\nReplaces the service's whole subscription, and a service manages only its own: a wrong list stops that service hearing events. The sample sends user-profile's list as its source registers it, and runs only when you set allow_subscription_change to \"yes\".\n\nSent through the dev console's proxy, which signs a service token as \"user-profile\". The gateway refuses /internal paths.",
+                "body": {
+                  "mode": "raw",
+                  "raw": "{\n  \"target\": \"events\",\n  \"method\": \"PUT\",\n  \"path\": \"/internal/v1/subscriptions/{{subscriber}}\",\n  \"body\": {\n    \"event_types\": [\n      \"user.registered\"\n    ]\n  },\n  \"as\": \"user-profile\"\n}",
+                  "options": {
+                    "raw": {
+                      "language": "json"
+                    }
+                  }
+                },
+                "auth": {
+                  "type": "noauth"
+                }
+              },
+              "event": [
+                {
+                  "listen": "prerequest",
+                  "script": {
+                    "type": "text/javascript",
+                    "exec": [
+                      "// Replaces a real service's routing on the dev stack, so it runs only when you set allow_subscription_change",
+                      "// to \"yes\" (collection variables).",
+                      "if (pm.variables.get(\"allow_subscription_change\") !== \"yes\") pm.execution.skipRequest();"
+                    ]
+                  }
+                },
+                {
+                  "listen": "test",
+                  "script": {
+                    "type": "text/javascript",
+                    "exec": [
+                      "const j = pm.response.json();  // the console wraps the answer: {status, body}",
+                      "pm.test(\"events answered \" + j.status, () => pm.expect(j.status).to.be.within(200, 299));"
+                    ]
+                  }
+                }
+              ]
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "name": "PF-12 Audit",
+      "item": [
+        {
+          "name": "GET /v1/audit/events",
+          "request": {
+            "method": "GET",
+            "header": [],
+            "url": "{{gateway}}/v1/audit/events?limit=20",
+            "description": "Audit records where the signed-in caller is the actor, newest first.\n\n**Who may call:** The signed-in person (Bearer token)."
+          }
+        },
+        {
+          "name": "Internal (through the dev console)",
+          "item": [
+            {
+              "name": "GET /internal/v1/audit/verify",
+              "request": {
+                "method": "POST",
+                "header": [],
+                "url": "{{console}}/api/call",
+                "description": "Check that the audit log's hash chain, and the chain of its erasable personal details, are unbroken: where the first break is, if any.\n\n**Who may call:** Internal: any platform service.\n\nSent through the dev console's proxy, which signs a service token as \"events\". The gateway refuses /internal paths.",
+                "body": {
+                  "mode": "raw",
+                  "raw": "{\n  \"target\": \"audit\",\n  \"method\": \"GET\",\n  \"path\": \"/internal/v1/audit/verify\",\n  \"body\": null,\n  \"as\": \"events\"\n}",
+                  "options": {
+                    "raw": {
+                      "language": "json"
+                    }
+                  }
+                },
+                "auth": {
+                  "type": "noauth"
+                }
+              },
+              "event": [
+                {
+                  "listen": "test",
+                  "script": {
+                    "type": "text/javascript",
+                    "exec": [
+                      "const j = pm.response.json();  // the console wraps the answer: {status, body}",
+                      "pm.test(\"audit answered \" + j.status, () => pm.expect(j.status).to.be.within(200, 299));"
+                    ]
+                  }
+                }
+              ]
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "name": "Operations (health)",
+      "item": [
+        {
+          "name": "GET /readyz (gateway: which services are up)",
+          "request": {
+            "method": "GET",
+            "header": [],
+            "url": "{{gateway}}/readyz",
+            "description": "",
+            "auth": {
+              "type": "noauth"
+            }
+          }
+        },
+        {
+          "name": "GET /healthz (identity, port 8101)",
+          "request": {
+            "method": "GET",
+            "header": [],
+            "url": "http://127.0.0.1:8101/healthz",
+            "description": "",
+            "auth": {
+              "type": "noauth"
+            }
+          }
+        },
+        {
+          "name": "GET /healthz (authentication, port 8102)",
+          "request": {
+            "method": "GET",
+            "header": [],
+            "url": "http://127.0.0.1:8102/healthz",
+            "description": "",
+            "auth": {
+              "type": "noauth"
+            }
+          }
+        },
+        {
+          "name": "GET /healthz (user-profile, port 8103)",
+          "request": {
+            "method": "GET",
+            "header": [],
+            "url": "http://127.0.0.1:8103/healthz",
+            "description": "",
+            "auth": {
+              "type": "noauth"
+            }
+          }
+        },
+        {
+          "name": "GET /healthz (events, port 8111)",
+          "request": {
+            "method": "GET",
+            "header": [],
+            "url": "http://127.0.0.1:8111/healthz",
+            "description": "",
+            "auth": {
+              "type": "noauth"
+            }
+          }
+        },
+        {
+          "name": "GET /healthz (audit, port 8112)",
+          "request": {
+            "method": "GET",
+            "header": [],
+            "url": "http://127.0.0.1:8112/healthz",
+            "description": "",
+            "auth": {
+              "type": "noauth"
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "Remove and sign out (run last)",
+      "item": [
+        {
+          "name": "Pick another session and device to end (this one stays)",
+          "request": {
+            "method": "GET",
+            "header": [],
+            "url": "{{gateway}}/v1/auth/sessions",
+            "description": "The person's sessions that can still be used; ``current`` is the one this token belongs to.\n\n**Who may call:** The signed-in person (Bearer token)."
+          },
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "const s = pm.response.json();",
+                  "// Another session than this one, and its device if this session is on a different one: ending those",
+                  "// leaves you signed in. With no other session both stay empty, and the requests that use them answer 404.",
+                  "const current = Array.isArray(s) ? s.find((x) => x.current) : null;",
+                  "const other = Array.isArray(s) ? s.find((x) => !x.current) : null;",
+                  "pm.collectionVariables.set(\"other_session_id\", other ? other.id : \"\");",
+                  "pm.collectionVariables.set(\"other_device_id\",",
+                  "  other && current && other.device_id !== current.device_id ? other.device_id : \"\");"
+                ]
+              }
+            }
+          ]
+        },
+        {
+          "name": "DELETE /v1/auth/sessions/{session_id}",
+          "request": {
+            "method": "DELETE",
+            "header": [],
+            "url": "{{gateway}}/v1/auth/sessions/{{other_session_id}}",
+            "description": "End one of the person's sessions.\n\n**Who may call:** The signed-in person (Bearer token)."
+          }
+        },
+        {
+          "name": "DELETE /v1/identity/me/devices/{device_id}",
+          "request": {
+            "method": "DELETE",
+            "header": [],
+            "url": "{{gateway}}/v1/identity/me/devices/{{other_device_id}}",
+            "description": "Revoke one of the person's devices: authentication then ends the sessions on it.\n\n**Who may call:** The signed-in person (Bearer token)."
+          }
+        },
+        {
+          "name": "DELETE /v1/auth/identifiers/{identifier_id}",
+          "request": {
+            "method": "DELETE",
+            "header": [],
+            "url": "{{gateway}}/v1/auth/identifiers/{{identifier_id}}",
+            "description": "Remove one of the person's mobile numbers or email addresses (an ``id`` that ``GET /v1/identity/me`` lists): 204. 404 if it is not one of theirs; 409 ``last_identifier`` for their last one. Each identifier signs in and recovers the account, so removing one is a factor change, guarded as adding one is (``factors.guard_factor_setup``): otherwise a stolen fresh token could add the thief's identifier and remove the person's own, and a session from one factor could end the second-channel recovery of a person holding a second factor. The check is a transaction of its own: identity removes the identifier, after it.\n\n**Who may call:** The signed-in person (Bearer token)."
+          }
+        },
+        {
+          "name": "DELETE /v1/auth/authenticators/{authenticator_id}",
+          "request": {
+            "method": "DELETE",
+            "header": [],
+            "url": "{{gateway}}/v1/auth/authenticators/{{authenticator_id}}",
+            "description": "Remove a passkey or the TOTP. Recovery codes go only as a set, when new ones are made.\n\n**Who may call:** The signed-in person (Bearer token)."
+          }
+        },
+        {
+          "name": "POST /v1/auth/recovery/verify",
+          "request": {
+            "method": "POST",
+            "header": [],
+            "url": "{{gateway}}/v1/auth/recovery/verify",
+            "description": "Recover the account: a session with amr ``[\"recovery\"]``, every other session of it signed out. Any failure is 401 ``recovery_failed``, alike; 429 ``recovery_locked`` after too many.\n\n**Who may call:** Public: no token.\n\nSigns in with a recovery code (made by POST /v1/auth/recovery-codes) when the second factor is lost, or through a second channel. It signs every other session of the person out: the collection carries on with this one.",
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"identifier\": {\n    \"type\": \"mobile\",\n    \"value\": \"{{mobile}}\"\n  },\n  \"recovery_code\": \"{{recovery_code}}\"\n}",
+              "options": {
+                "raw": {
+                  "language": "json"
+                }
+              }
+            },
+            "auth": {
+              "type": "noauth"
+            }
+          },
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "const j = pm.response.json();",
+                  "for (const k of [\"access_token\", \"refresh_token\", \"session_id\"]) if (j[k]) pm.collectionVariables.set(k, j[k]);"
+                ]
+              }
+            }
+          ]
+        },
+        {
+          "name": "POST /v1/auth/sessions:revoke-all",
+          "request": {
+            "method": "POST",
+            "header": [],
+            "url": "{{gateway}}/v1/auth/sessions:revoke-all",
+            "description": "Sign out every session of the person; by default all but the current one.\n\n**Who may call:** The signed-in person (Bearer token).",
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"except_current\": true\n}",
+              "options": {
+                "raw": {
+                  "language": "json"
+                }
+              }
+            }
+          }
+        },
+        {
+          "name": "POST /v1/auth/logout",
+          "request": {
+            "method": "POST",
+            "header": [],
+            "url": "{{gateway}}/v1/auth/logout",
+            "description": "End this session: its tokens stop working. An application's token may log out too.\n\n**Who may call:** The signed-in person (Bearer token)."
+          }
+        }
+      ]
+    }
+  ]
+}
