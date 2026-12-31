@@ -1,6 +1,6 @@
 # AALAI Platform: Feature List
 
-Platform version: **0.2.0-alpha.12** (history in [CHANGELOG.md](CHANGELOG.md))
+Platform version: **0.2.0-alpha.13** (history in [CHANGELOG.md](CHANGELOG.md))
 
 ## Versioning
 
@@ -19,13 +19,13 @@ Platform version: **0.2.0-alpha.12** (history in [CHANGELOG.md](CHANGELOG.md))
 
 | Component | Feature | Version | Status | Since |
 | --- | --- | --- | --- | --- |
-| `aalai-common` | Service framework (shared library) | 0.2.1 | Active | 0.1.0 |
+| `aalai-common` | Service framework (shared library) | 0.3.0 | Active | 0.1.0 |
 | `aalai-gateway` | API gateway (the only public entry point) | 0.2.0 | Active | 0.1.0 |
-| `aalai-identity` | PF-01 Identity | 0.5.0 | In progress (Plan 2) | 0.2.0-alpha.1 |
-| `aalai-authentication` | PF-02 Authentication | 0.6.0 | In progress (Plan 2) | 0.2.0-alpha.7 |
+| `aalai-identity` | PF-01 Identity | 0.6.0 | In progress (Plan 2) | 0.2.0-alpha.1 |
+| `aalai-authentication` | PF-02 Authentication | 0.7.0 | In progress (Plan 2) | 0.2.0-alpha.7 |
 | `aalai-events` | PF-11 Events | 0.1.0 | Core done | 0.1.0 |
 | `aalai-audit` | PF-12 Audit | 0.2.0 | Core done | 0.1.0 |
-| `aalai-dev-console` | Dev console (testing UI, dev only) | 0.9.0 | Active, grows each task | 0.2.0-alpha.4 |
+| `aalai-dev-console` | Dev console (testing UI, dev only) | 0.10.0 | Active, grows each task | 0.2.0-alpha.4 |
 
 Planned components:
 
@@ -66,6 +66,7 @@ The tag in brackets is the version that added the feature: `[component version �
 - `[0.2.0 · 0.2.0-alpha.1]` Email and mobile rules: different spellings of one identifier are normalised to one form, and identifiers can be masked for display.
 - `[0.2.1 · 0.2.0-alpha.3]` Calls between services no longer write request URLs to the log: the `httpx` and `httpcore` loggers are set to WARNING.
 - `[0.2.0 · 0.2.0-alpha.1]` Platform routes require MFA. If the session store is down, requests fail closed with 503 rather than skipping the revocation check.
+- `[0.3.0 · 0.2.0-alpha.13]` A person's token held by an application is refused on SELF, TENANT and PLATFORM routes (403 `user_required`) unless the route opts in with `application_tokens=True`.
 
 ### API gateway (`aalai-gateway`)
 
@@ -105,6 +106,7 @@ The tag in brackets is the version that added the feature: `[component version �
   - registering a key needs a proof signed with that key, and a key belongs to one identity only;
   - redirect URIs: absolute `https` (plain `http` only for localhost), no fragment or user info, 1 to 10;
   - the authentication service looks clients up through `GET /internal/v1/clients/{id}`.
+- `[0.6.0 · 0.2.0-alpha.13]` Tokens issued to an application cannot register or list applications and agents, or use any `/me` route.
 
 ### Dev console (`aalai-dev-console`, dev only)
 
@@ -126,6 +128,7 @@ The tag in brackets is the version that added the feature: `[component version �
 - `[0.7.0 · 0.2.0-alpha.10]` An "MFA" section: enrol and confirm TOTP, generate recovery codes, and the second sign-in step.
 - `[0.8.0 · 0.2.0-alpha.11]` A "QR login" section that plays both sides: create and poll as the browser; inspect, approve or deny as the signed-in person.
 - `[0.9.0 · 0.2.0-alpha.12]` A "Recovery" section: recover with a recovery code, or by a second channel using the MFA step's token and the dev inbox.
+- `[0.10.0 · 0.2.0-alpha.13]` An "OIDC" section: authorize as a test application, exchange the code, call userinfo, and get a client-credentials token with an assertion signed in the browser.
 
 ### PF-02 Authentication (`aalai-authentication`)
 
@@ -169,8 +172,11 @@ The tag in brackets is the version that added the feature: `[component version �
   - one 401 for every failure, whether or not the account exists; 5 failures per identifier and IP, 10 per IP, per hour;
   - adding an email or mobile needs a recent, non-QR sign-in (and MFA once a second factor exists);
   - recovery codes made in another session stop working when the account gains its first second factor.
-- Planned in Plan 2:
-  - an OIDC provider, and client credentials for agents.
+- `[0.7.0 · 0.2.0-alpha.13]` OpenID Connect provider:
+  - authorization code flow with PKCE (S256 only) at `/v1/oauth/authorize` and `/v1/oauth/token`, and `/v1/oauth/userinfo`; codes work once, and a replayed code ends the session it made;
+  - ID tokens (ES256) with `nonce`, `auth_time` and `amr`; the only scope is `openid`; an application's sessions refresh only at `/v1/oauth/token`;
+  - client credentials for applications and agents: `private_key_jwt` with `aud` = the issuer, at most 5 minutes, each assertion used once; a 600 s token, no refresh token;
+  - a person's token held by an application reaches only userinfo and sign-out: never the person's account, factors, sessions, tenants or platform routes.
 
 ### PF-11 Events (`aalai-events`)
 

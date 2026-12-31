@@ -5,6 +5,24 @@ All notable changes to the AALAI platform. The format follows
 [Semantic Versioning](https://semver.org/spec/v2.0.0.html). [FEATURES.md](FEATURES.md)
 lists what each component does and its current version.
 
+## [0.2.0-alpha.13] - 2026-12-31
+
+Plan 2, Task 13.
+
+### Added
+- **aalai-authentication 0.7.0:** an OpenID Connect provider for third-party applications.
+  - Authorization code flow with PKCE (S256 only): `GET`/`POST /v1/oauth/authorize`, `POST /v1/oauth/token`, `GET /v1/oauth/userinfo`; discovery at `/.well-known/openid-configuration` lists them.
+  - Codes work once; a replayed code also ends the session it produced. Errors at `/authorize` are never redirected.
+  - ID tokens (ES256) carry `sub`, `aud` = the client, `nonce`, `auth_time` and `amr`; the only scope is `openid`, and it is kept on refresh. An application's sessions refresh only at `/v1/oauth/token`.
+  - Client credentials for applications and agents with a registered key: `private_key_jwt` assertions (`iss` = `sub` = the client, `aud` = the issuer, at most 5 minutes, `jti` used once); a 600 s token with no refresh token.
+- **aalai-dev-console 0.10.0:** an "OIDC" section: authorize, exchange the code, userinfo, and client credentials signed in the browser.
+
+### Security
+- **aalai-common 0.3.0:** a person's token held by an application is refused on SELF, TENANT and PLATFORM routes (403 `user_required`) unless a route opts in; only userinfo and logout do. A client's own client-credentials token is not affected.
+- **aalai-identity 0.6.0:** registering or listing applications and agents refuses tokens issued to an application.
+- Session list and sign-out of one or all sessions refuse tokens issued to an application.
+- The client assertion's audience must be exactly the issuer, as one string.
+
 ## [0.2.0-alpha.12] - 2026-12-31
 
 Plan 2, Task 12.
@@ -217,6 +235,7 @@ This is the Plan 1 foundation: the service framework, the API gateway, and the e
   - internal APIs are blocked, and headers that clients could spoof are stripped.
 - Tooling: a local runner (`scripts/dev.sh`), cross-service end-to-end tests and CI.
 
+[0.2.0-alpha.13]: https://github.com/mrachariyaai/aalai_user_management-/compare/v0.2.0-alpha.12...v0.2.0-alpha.13
 [0.2.0-alpha.12]: https://github.com/mrachariyaai/aalai_user_management-/compare/v0.2.0-alpha.11...v0.2.0-alpha.12
 [0.2.0-alpha.11]: https://github.com/mrachariyaai/aalai_user_management-/compare/v0.2.0-alpha.10...v0.2.0-alpha.11
 [0.2.0-alpha.10]: https://github.com/mrachariyaai/aalai_user_management-/compare/v0.2.0-alpha.9...v0.2.0-alpha.10
