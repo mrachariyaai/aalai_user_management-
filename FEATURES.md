@@ -1,6 +1,6 @@
 # AALAI Platform: Feature List
 
-Platform version: **0.2.0-alpha.13** (history in [CHANGELOG.md](CHANGELOG.md))
+Platform version: **0.2.0-alpha.14** (history in [CHANGELOG.md](CHANGELOG.md))
 
 ## Versioning
 
@@ -25,7 +25,7 @@ Platform version: **0.2.0-alpha.13** (history in [CHANGELOG.md](CHANGELOG.md))
 | `aalai-authentication` | PF-02 Authentication | 0.7.0 | In progress (Plan 2) | 0.2.0-alpha.7 |
 | `aalai-events` | PF-11 Events | 0.1.0 | Core done | 0.1.0 |
 | `aalai-audit` | PF-12 Audit | 0.2.0 | Core done | 0.1.0 |
-| `aalai-dev-console` | Dev console (testing UI, dev only) | 0.10.0 | Active, grows each task | 0.2.0-alpha.4 |
+| `aalai-dev-console` | Dev console (testing UI, dev only) | 0.11.0 | Active, grows each task | 0.2.0-alpha.4 |
 
 Planned components:
 
@@ -129,6 +129,7 @@ The tag in brackets is the version that added the feature: `[component version �
 - `[0.8.0 · 0.2.0-alpha.11]` A "QR login" section that plays both sides: create and poll as the browser; inspect, approve or deny as the signed-in person.
 - `[0.9.0 · 0.2.0-alpha.12]` A "Recovery" section: recover with a recovery code, or by a second channel using the MFA step's token and the dev inbox.
 - `[0.10.0 · 0.2.0-alpha.13]` An "OIDC" section: authorize as a test application, exchange the code, call userinfo, and get a client-credentials token with an assertion signed in the browser.
+- `[0.11.0 · 0.2.0-alpha.14]` A "What's built" page opens first: every component and delivered feature (from `FEATURES.md`), the planned components, and "Run all checks", which tests the running platform end to end through the gateway with a new `@example.test` person and shows pass or fail for each check.
 
 ### PF-02 Authentication (`aalai-authentication`)
 

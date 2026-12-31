@@ -5,6 +5,16 @@ All notable changes to the AALAI platform. The format follows
 [Semantic Versioning](https://semver.org/spec/v2.0.0.html). [FEATURES.md](FEATURES.md)
 lists what each component does and its current version.
 
+## [0.2.0-alpha.14] - 2026-12-31
+
+Plan 2, Task 13b (added at the owner's request: one simple test application that shows what is built).
+
+### Added
+- **aalai-dev-console 0.11.0:** a "What's built" page, the console's first tab.
+  - It lists every component with its version, the planned components, and every delivered feature grouped by component, read from `FEATURES.md` (`GET /api/features`).
+  - "Run all checks" tests the running platform through the gateway: services up (planned ones shown as planned), discovery, signing keys, the platform DID, sign-in by one-time code with a new `@example.test` person, profile, credentials, card, sessions, recovery codes (counted, never shown), QR login, refresh, sign-out (the old token must then be refused) and the audit chain.
+  - Tokens from a run stay in memory for that run and never reach the history panel. Checks that need a person (passkeys, TOTP, approving a QR code, recovery, OIDC) are listed with the tab to try them in.
+
 ## [0.2.0-alpha.13] - 2026-12-31
 
 Plan 2, Task 13.
@@ -235,6 +245,7 @@ This is the Plan 1 foundation: the service framework, the API gateway, and the e
   - internal APIs are blocked, and headers that clients could spoof are stripped.
 - Tooling: a local runner (`scripts/dev.sh`), cross-service end-to-end tests and CI.
 
+[0.2.0-alpha.14]: https://github.com/mrachariyaai/aalai_user_management-/compare/v0.2.0-alpha.13...v0.2.0-alpha.14
 [0.2.0-alpha.13]: https://github.com/mrachariyaai/aalai_user_management-/compare/v0.2.0-alpha.12...v0.2.0-alpha.13
 [0.2.0-alpha.12]: https://github.com/mrachariyaai/aalai_user_management-/compare/v0.2.0-alpha.11...v0.2.0-alpha.12
 [0.2.0-alpha.11]: https://github.com/mrachariyaai/aalai_user_management-/compare/v0.2.0-alpha.10...v0.2.0-alpha.11
