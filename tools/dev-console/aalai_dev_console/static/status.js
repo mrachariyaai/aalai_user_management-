@@ -178,6 +178,12 @@ async function checkSignedIn(tally, tokens) {
     if (passed) accessToken = reply.body.access_token;
     return { passed, note: passed ? "new access token received" : "" };
   }));
+  await needsSession("My account data (GET /v1/users/me)",
+    (name) => single(tally, name, get("/v1/users/me"), 200, (body) => body.aalai_id === tokens.aalai_id));
+  await needsSession("Update my preferences (PATCH /v1/users/me/preferences)",
+    (name) => single(tally, name, signedCall(accessToken, "PATCH", "/v1/users/me/preferences",
+                                             { notification_opt_outs: ["marketing"] }), 200,
+                     (body) => body.preferences.notification_opt_outs.includes("marketing")));
   // The token must work just before signing out, or a refusal afterwards would prove nothing.
   await needsSession("Sign out: the old token is then refused", (name) => check(tally, name, async (send) => {
     const before = await send(get("/v1/identity/me"));

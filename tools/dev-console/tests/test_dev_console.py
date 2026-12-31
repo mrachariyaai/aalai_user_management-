@@ -125,9 +125,24 @@ def test_user_profile_tab_reads_the_account_through_the_gateway():
     page, script = (static / "index.html").read_text(), (static / "app.js").read_text()
     section = page[page.index('<section data-title="User profile" data-needs-sign-in>'):]
     section = section[:section.index("</section>")]
-    assert set(re.findall(r'data-call="([A-Za-z]+)"', section)) == {"myAccount"}
+    assert set(re.findall(r'data-call="([A-Za-z]+)"', section)) == {"myAccount", "editAccount", "editPreferences"}
     assert 'myAccount: () => mine("GET", "/v1/users/me")' in script
     assert "GET /v1/users/me" in section
+
+
+def test_user_profile_tab_edits_account_and_preferences():
+    static = REPO_ROOT / "tools" / "dev-console" / "aalai_dev_console" / "static"
+    page, script = (static / "index.html").read_text(), (static / "app.js").read_text()
+    section = page[page.index('<section data-title="User profile" data-needs-sign-in>'):]
+    section = section[:section.index("</section>")]
+    assert "PATCH /v1/users/me" in section and "PATCH /v1/users/me/preferences" in section
+    for name in ("display_name", "clear_name", "preferred_language", "channels", "quiet_start", "quiet_end",
+                 "timezone", "quiet_off", "opt_outs"):
+        assert f'name="{name}"' in section, name
+    assert 'mine("PATCH", "/v1/users/me", body)' in script
+    assert 'mine("PATCH", "/v1/users/me/preferences", body)' in script
+    raw = page[page.index('data-call="raw"'):]
+    assert "<option>PATCH</option>" in raw[:raw.index("</form>")]
 
 
 def test_mfa_tab_enrols_totp_and_sign_in_answers_the_mfa_step():
@@ -227,6 +242,18 @@ def test_call_sends_a_form_encoded_body(dev):
         {"target": "gateway", "method": "POST", "path": "/v1/oauth/token", "form": {"code": "\ud800"}}))
     assert surrogate.status_code == 422 and surrogate.json()["error"]["code"] == "invalid_form"
     assert len(upstream.sent) == 1
+
+
+def test_call_forwards_patch(dev):
+    upstream = Upstream()
+    body = {"display_name": None, "preferred_language": "ta-IN"}
+    resp = call(console(dev, upstream), target="gateway", method="PATCH", path="/v1/users/me", body=body,
+                bearer="abc.def.ghi", **{"as": None})
+    assert resp.status_code == 200, resp.text
+    [sent] = upstream.sent
+    assert (sent.method, str(sent.url)) == ("PATCH", "http://gateway.test/v1/users/me")
+    assert json.loads(sent.content) == body and sent.headers["content-type"] == "application/json"
+    assert sent.headers["authorization"] == "Bearer abc.def.ghi"
 
 
 def test_call_signs_a_service_token_as_the_chosen_caller(dev):

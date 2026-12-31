@@ -119,6 +119,15 @@ def test_status_js_uses_only_example_test_addresses_and_textcontent():
     assert "innerHTML" not in script and "textContent" in script
 
 
+def test_whats_built_checks_the_user_profile():
+    script = (STATIC / "status.js").read_text(encoding="utf-8")
+    signed_in = script[script.index("async function checkSignedIn"):script.index("async function runChecks")]
+    sign_out = signed_in.index('needsSession("Sign out')
+    for name in ("My account data (GET /v1/users/me)",
+                 "Update my preferences (PATCH /v1/users/me/preferences)"):
+        assert signed_in.index(f'needsSession("{name}"') < sign_out, name
+
+
 def test_checks_stay_out_of_the_history_panel():
     """The run's replies hold tokens and recovery codes: ``quiet`` calls are neither shown nor remembered."""
     app = (STATIC / "app.js").read_text(encoding="utf-8")

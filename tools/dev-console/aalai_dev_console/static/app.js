@@ -104,6 +104,22 @@ const CALLS = {
   verifyAudit: () => ({ target: "audit", method: "GET", path: "/internal/v1/audit/verify" }),
   myProfile: () => mine("GET", "/v1/identity/me"),
   myAccount: () => mine("GET", "/v1/users/me"),
+  editAccount: (f) => {
+    const body = {};
+    if (f.clear_name) body.display_name = null;
+    else if (f.display_name) body.display_name = f.display_name;
+    if (f.preferred_language.trim()) body.preferred_language = f.preferred_language.trim();
+    return mine("PATCH", "/v1/users/me", body);
+  },
+  editPreferences: (f) => {
+    const body = {};
+    if (f.channels.trim()) body.channels = f.channels.split(/[\s,]+/).filter(Boolean);
+    const [start, end, timezone] = [f.quiet_start, f.quiet_end, f.timezone].map((value) => value.trim());
+    if (f.quiet_off) body.quiet_hours = null;
+    else if (start || end || timezone) body.quiet_hours = { start, end, timezone };
+    if (f.opt_outs) body.notification_opt_outs = f.opt_outs === "none" ? [] : f.opt_outs.split(",");
+    return mine("PATCH", "/v1/users/me/preferences", body);
+  },
   removeIdentifier: (f) => mine("DELETE", `/v1/auth/identifiers/${segment(f.id)}`),
   myDevices: () => mine("GET", "/v1/identity/me/devices"),
   removeDevice: (f) => mine("DELETE", `/v1/identity/me/devices/${segment(f.id)}`),

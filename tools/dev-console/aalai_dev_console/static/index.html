@@ -528,6 +528,30 @@
           <p class="hint">GET /v1/users/me (created with the defaults on first read)</p>
           <button>Get</button>
         </form>
+        <form method="post" autocomplete="off" data-call="editAccount">
+          <h2>Edit my account</h2>
+          <p class="hint">PATCH /v1/users/me. Only what you fill in is sent.</p>
+          <label>Display name <input name="display_name"></label>
+          <label class="inline"><input type="checkbox" name="clear_name">Clear my display name</label>
+          <label>Preferred language <input name="preferred_language" placeholder="ta-IN"></label>
+          <button>Save</button>
+        </form>
+        <form method="post" autocomplete="off" data-call="editPreferences">
+          <h2>Edit my preferences</h2>
+          <p class="hint">PATCH /v1/users/me/preferences. Only what you fill in is sent. Security notices are
+            always delivered.</p>
+          <label>Channels, in order (in_app, email, sms, whatsapp, push) <input name="channels"
+            placeholder="in_app, email, sms"></label>
+          <label>Quiet hours start (HH:MM) <input name="quiet_start" placeholder="22:00"></label>
+          <label>Quiet hours end (HH:MM) <input name="quiet_end" placeholder="07:00"></label>
+          <label>Time zone <input name="timezone" placeholder="Asia/Kolkata"></label>
+          <label class="inline"><input type="checkbox" name="quiet_off">Turn quiet hours off</label>
+          <label>Notification opt-outs <select name="opt_outs">
+            <option value="">leave as they are</option><option value="none">none</option>
+            <option>marketing</option><option>transactional</option>
+            <option value="transactional,marketing">transactional and marketing</option></select></label>
+          <button>Save</button>
+        </form>
       </section>
 
       <section data-title="OIDC">
@@ -589,7 +613,7 @@
           <p class="hint">Uses the target service and "Act as" chosen above (identity when the target is
             each section's own).</p>
           <label>Method <select name="method">
-            <option>GET</option><option>POST</option><option>PUT</option><option>DELETE</option></select></label>
+            <option>GET</option><option>POST</option><option>PUT</option><option>PATCH</option><option>DELETE</option></select></label>
           <label>Path <input name="path" value="/internal/v1/" required></label>
           <label>JSON body (optional) <textarea name="body" rows="6"></textarea></label>
           <button>Send</button>

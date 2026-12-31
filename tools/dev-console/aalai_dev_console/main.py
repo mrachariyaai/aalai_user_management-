@@ -43,7 +43,7 @@ SECURITY_HEADERS = {
 
 class CallBody(BaseModel):
     target: str
-    method: Literal["GET", "POST", "PUT", "DELETE"]
+    method: Literal["GET", "POST", "PUT", "PATCH", "DELETE"]
     path: str
     body: dict | None = None
     form: dict[str, str] | None = None  # sent form-encoded instead of a JSON body (the OAuth token endpoint)

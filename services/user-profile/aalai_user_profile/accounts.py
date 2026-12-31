@@ -51,6 +51,37 @@ class AccountStore:
         return {"aalai_id": identity_id, **account, "preferences": preferences,
                 "created_at": row["created_at"], "updated_at": row["updated_at"]}
 
+    def update_account(self, conn: Connection, identity_id: str, changes: dict) -> list[str]:
+        """Apply ``changes`` to the account; the sorted names of the fields that changed. The caller has
+        ensured the rows exist. The row stays locked until commit, so concurrent edits do not overwrite."""
+        stored = conn.execute(text("select account_enc from users where id = :id for update"),
+                              {"id": identity_id}).scalar_one()
+        aad = _account_aad(identity_id)
+        account, fields = self._apply(stored, aad, changes)
+        if fields:
+            conn.execute(text("update users set account_enc = :enc, updated_at = now() where id = :id"),
+                         {"id": identity_id, "enc": self._seal(account, aad)})
+        return fields
+
+    def update_preferences(self, conn: Connection, identity_id: str, changes: dict) -> list[str]:
+        """As ``update_account``, for the preferences."""
+        stored = conn.execute(text(
+            "select preferences_enc from user_preferences where identity_id = :id for update"),
+            {"id": identity_id}).scalar_one()
+        aad = _preferences_aad(identity_id)
+        preferences, fields = self._apply(stored, aad, changes)
+        if fields:
+            conn.execute(text("update user_preferences set preferences_enc = :enc, updated_at = now()"
+                              " where identity_id = :id"),
+                         {"id": identity_id, "enc": self._seal(preferences, aad)})
+            conn.execute(text("update users set updated_at = now() where id = :id"), {"id": identity_id})
+        return fields
+
+    def _apply(self, token: str, aad: str, changes: dict) -> tuple[dict, list[str]]:
+        value = self._open(token, aad)
+        fields = sorted(name for name, new in changes.items() if value[name] != new)
+        return {**value, **changes}, fields
+
     def _seal(self, value: dict, aad: str) -> str:
         return self._cipher.encrypt(json.dumps(value), aad=aad)
 

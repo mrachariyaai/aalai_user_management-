@@ -113,13 +113,16 @@ def test_concurrent_first_reads_create_one_account(env):
     assert len(_created(env)) == 1
 
 
-@pytest.mark.parametrize("who", ["no_token", "agent", "application", "delegated", "business", "signed_out"])
+@pytest.mark.parametrize("who", ["no_token", "agent", "application", "own_client", "delegated",
+                                 "business", "signed_out"])
 def test_me_requires_a_direct_user(env, who):
     x = new_id("usr")
     headers = {
         "no_token": lambda: {},
         "agent": lambda: env["user_auth"](x, kind="agent"),
         "application": lambda: env["user_auth"](x, client_id=new_id("app")),
+        # aalai_common lets a client that is the subject through: direct_user's own check refuses it
+        "own_client": lambda: env["user_auth"](x, client_id=x),
         "delegated": lambda: env["user_auth"](x, act={"sub": new_id("agt")}),
         "business": lambda: env["user_auth"](new_id("biz")),
         "signed_out": lambda: env["user_auth"](x, sid="ses_gone"),
@@ -141,12 +144,15 @@ def test_account_rows_are_encrypted_and_bound_to_their_identity(env):
     for sql in ("select account_enc from users", "select preferences_enc from user_preferences"):
         values = [r[0] for r in _rows(env, sql)]
         assert len(values) == 2 and all(v.startswith("v1.") for v in values)
-    with env["db"].transaction() as conn:
-        conn.execute(text("update users set account_enc = (select account_enc from users where id = :a)"
-                          " where id = :b"), {"a": a, "b": b})
-    with env["db"].transaction() as conn:
-        with pytest.raises(ValueError):
-            env["app"].state.accounts.read(conn, b)
+    accounts = env["app"].state.accounts
+    for table, column, key in (("users", "account_enc", "id"),
+                               ("user_preferences", "preferences_enc", "identity_id")):
+        with env["db"].engine.connect() as conn:  # never committed: each swap is tried on its own
+            assert accounts.read(conn, b) is not None
+            conn.execute(text(f"update {table} set {column} = (select {column} from {table} where {key} = :a)"
+                              f" where {key} = :b"), {"a": a, "b": b})
+            with pytest.raises(ValueError):
+                accounts.read(conn, b)
 
 
 def test_me_shows_no_contact_identifiers(env):
