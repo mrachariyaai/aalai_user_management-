@@ -99,3 +99,18 @@ def test_test_role_is_not_superuser(pg):
             "select rolsuper, rolbypassrls from pg_roles where rolname = current_user")).one()
     assert (su, bypass) == (False, False)
     db.dispose()
+
+
+def test_temp_redis_is_private_and_stops(tmp_path):
+    from aalai_common.kv import RedisKV
+    from aalai_common.testing import TempRedis
+
+    r = TempRedis.start(tmp_path / "redis")
+    try:
+        assert r.url.startswith("unix://")
+        kv = RedisKV(r.url, prefix="t:")
+        kv.set("a", "1")
+        assert kv.get("a") == "1" and kv.incr("n", ttl_s=5) == 1 and kv.ping()
+    finally:
+        r.stop()
+    assert not RedisKV(r.url, prefix="t:").ping()

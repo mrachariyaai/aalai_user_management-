@@ -60,6 +60,46 @@ class TempPostgres:
                         "-w", "stop"], capture_output=True)
 
 
+class TempRedis:
+    """A private redis-server on a unix socket in a temp directory (no TCP, nothing persisted)."""
+
+    def __init__(self, base: Path, proc: subprocess.Popen, log):
+        self.base = base
+        self.socket = base / "redis.sock"
+        self.url = f"unix://{self.socket}"
+        self._proc, self._log = proc, log
+
+    @classmethod
+    def start(cls, base: Path, timeout_s: float = 10.0) -> "TempRedis":
+        import time
+
+        base = Path(base)
+        base.mkdir(parents=True, exist_ok=True)
+        binary = os.environ.get("AALAI_REDIS_SERVER", "redis-server")
+        log = open(base / "redis.log", "ab")
+        proc = subprocess.Popen([binary, "--port", "0", "--unixsocket", str(base / "redis.sock"),
+                                 "--unixsocketperm", "700", "--save", "", "--appendonly", "no",
+                                 "--dir", str(base)], stdout=log, stderr=subprocess.STDOUT)
+        r = cls(base, proc, log)
+        deadline = time.monotonic() + timeout_s
+        while not r.socket.exists():
+            if proc.poll() is not None or time.monotonic() > deadline:
+                r.stop()
+                raise RuntimeError(f"redis-server did not start; see {base / 'redis.log'}")
+            time.sleep(0.05)
+        return r
+
+    def stop(self) -> None:
+        if self._proc.poll() is None:
+            self._proc.terminate()
+            try:
+                self._proc.wait(5)
+            except subprocess.TimeoutExpired:
+                self._proc.kill()
+                self._proc.wait()
+        self._log.close()
+
+
 def fresh_database(pg: TempPostgres, dirs: list[Path]) -> Database:
     """A brand-new, migrated database in the throwaway cluster."""
     url = pg.create_database()

@@ -99,14 +99,18 @@ def test_memory_kv_ttl_and_setnx(monkeypatch):
     assert kv.get("c") is None
 
 
-def test_redis_kv_roundtrip():
-    kv = RedisKV("redis://127.0.0.1:6379/0", prefix="aalaipf:test:")
+def test_redis_kv_roundtrip(tmp_path):
+    from aalai_common.testing import TempRedis
+
+    server = TempRedis.start(tmp_path / "redis")  # a private redis-server, never the shared one
     try:
+        kv = RedisKV(server.url, prefix="aalaipf:test:")
         kv.set("k", "v", ttl_s=30)
         assert kv.get("k") == "v"
         assert kv.setnx("k", "w", ttl_s=30) is False
         assert kv.incr("n", ttl_s=30) == 1
+        assert kv.incr("n", ttl_s=30) == 2
+        assert 0 < kv._r.ttl("aalaipf:test:n") <= 30
         assert kv.ping() is True
     finally:
-        kv.delete("k")
-        kv.delete("n")
+        server.stop()

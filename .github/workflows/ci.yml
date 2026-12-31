@@ -1,0 +1,47 @@
+name: ci
+
+on:
+  push:
+  pull_request:
+
+jobs:
+  test:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.10"
+
+      # The tests start their own throwaway PostgreSQL clusters (initdb) and redis-server
+      # instances, so CI needs the server binaries, not service containers.
+      - name: Install PostgreSQL 18 and Redis server binaries
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y curl ca-certificates lsb-release
+          sudo install -d /usr/share/postgresql-common/pgdg
+          sudo curl -fsSo /usr/share/postgresql-common/pgdg/apt.postgresql.org.asc \
+            https://www.postgresql.org/media/keys/ACCC4CF8.asc
+          echo "deb [signed-by=/usr/share/postgresql-common/pgdg/apt.postgresql.org.asc] https://apt.postgresql.org/pub/repos/apt $(lsb_release -cs)-pgdg main" \
+            | sudo tee /etc/apt/sources.list.d/pgdg.list
+          sudo apt-get update
+          sudo apt-get install -y postgresql-18 redis-server
+          sudo systemctl stop postgresql redis-server || true
+
+      - name: Install Python packages
+        run: |
+          python -m venv .venv
+          .venv/bin/pip install -r requirements-dev.txt
+          .venv/bin/pip install -e shared/python/aalai_common -e services/events -e services/audit -e gateway
+
+      - name: Unit and service tests
+        env:
+          AALAI_PG_BIN: /usr/lib/postgresql/18/bin
+        run: .venv/bin/pytest -m "not e2e"
+
+      - name: Cross-service E2E tests
+        env:
+          AALAI_PG_BIN: /usr/lib/postgresql/18/bin
+        run: .venv/bin/pytest -m e2e -v
