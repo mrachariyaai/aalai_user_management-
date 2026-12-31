@@ -1,6 +1,6 @@
 # AALAI Platform: Feature List
 
-Platform version: **0.3.0-alpha.1** (history in [CHANGELOG.md](CHANGELOG.md))
+Platform version: **0.3.0-alpha.2** (history in [CHANGELOG.md](CHANGELOG.md))
 
 ## Versioning
 
@@ -23,10 +23,10 @@ Platform version: **0.3.0-alpha.1** (history in [CHANGELOG.md](CHANGELOG.md))
 | `aalai-gateway` | API gateway (the only public entry point) | 0.2.0 | Active | 0.1.0 |
 | `aalai-identity` | PF-01 Identity | 0.7.0 | Core done (Plan 2) | 0.2.0-alpha.1 |
 | `aalai-authentication` | PF-02 Authentication | 0.8.0 | Core done (Plan 2) | 0.2.0-alpha.7 |
-| `aalai-user-profile` | PF-03 User Profile | 0.1.0 | In progress (Plan 4a) | 0.3.0-alpha.1 |
+| `aalai-user-profile` | PF-03 User Profile | 0.2.0 | In progress (Plan 4a) | 0.3.0-alpha.1 |
 | `aalai-events` | PF-11 Events | 0.1.0 | Core done | 0.1.0 |
 | `aalai-audit` | PF-12 Audit | 0.2.0 | Core done | 0.1.0 |
-| `aalai-dev-console` | Dev console (testing UI, dev only) | 0.13.0 | Active, grows each task | 0.2.0-alpha.4 |
+| `aalai-dev-console` | Dev console (testing UI, dev only) | 0.14.0 | Active, grows each task | 0.2.0-alpha.4 |
 
 Planned components:
 
@@ -134,6 +134,7 @@ The tag in brackets is the version that added the feature: `[component version �
 - `[0.11.0 · 0.2.0-alpha.14]` A "What's built" page opens first: every component and delivered feature (from `FEATURES.md`), the planned components, and "Run all checks", which tests the running platform end to end through the gateway with a new `@example.test` person and shows pass or fail for each check.
 - `[0.12.0 · 0.2.0]` The Services tab names services that are not built yet ("not built yet (Plan N)") instead of showing them down; "My account" removes identifiers through `/v1/auth/identifiers/{id}`.
 - `[0.13.0 · 0.3.0-alpha.1]` A "User profile" tab reads your account through the gateway.
+- `[0.14.0 · 0.3.0-alpha.2]` The "User profile" tab edits your account and preferences, and the raw request form can send PATCH. "What's built" checks your account and a preferences edit.
 
 ### PF-02 Authentication (`aalai-authentication`)
 
@@ -192,6 +193,10 @@ The tag in brackets is the version that added the feature: `[component version �
 
 - `[0.1.0 · 0.3.0-alpha.1]` A person's account, created once: when identity's `user.registered` arrives, or on the person's first request if that comes first. `GET /v1/users/me` shows the AALAI ID, display name, preferred language and communication preferences (defaults: English; in-app, email and SMS; no quiet hours; no opt-outs). Email and mobile stay with identity.
 - `[0.1.0 · 0.3.0-alpha.1]` Account data is encrypted at rest, each row bound to its identity. Only the person themselves may use these routes: a token held by an application, an agent or a delegate gets 403 `user_required`.
+- `[0.2.0 · 0.3.0-alpha.2]` Edit your display name and language (`PATCH /v1/users/me`) and your channels, quiet hours and notification opt-outs (`PATCH /v1/users/me/preferences`).
+  - Names are checked against spoofing characters but keep the joiners Indic names need; languages are BCP 47 tags; quiet hours need a real time zone.
+  - Security notices are always delivered and cannot be opted out of.
+  - Simultaneous edits of different fields both survive; an edit that changes nothing sends no `profile.updated`.
 
 ### PF-11 Events (`aalai-events`)
 

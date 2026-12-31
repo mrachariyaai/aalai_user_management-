@@ -5,6 +5,20 @@ All notable changes to the AALAI platform. The format follows
 [Semantic Versioning](https://semver.org/spec/v2.0.0.html). [FEATURES.md](FEATURES.md)
 lists what each component does and its current version.
 
+## [0.3.0-alpha.2] - 2026-12-31
+
+Plan 4a, Task 2: editing account data and communication preferences.
+
+### Added
+- **aalai-user-profile 0.2.0:** `PATCH /v1/users/me` edits the display name and preferred language; `PATCH /v1/users/me/preferences` edits channels, quiet hours and notification opt-outs.
+  - Display names are trimmed and stored in NFC, 1–100 characters. Control, invisible, line-breaking and direction-changing characters are refused, and a name needs at least one letter or digit; the joiners that Indic and Persian names need are kept.
+  - Languages are BCP 47 tags such as `ta-IN` or `zh-Hant-TW`, with their case normalised.
+  - Channels: in-app, email, SMS, WhatsApp and push. Quiet hours take a start, an end (overnight allowed) and a real time zone.
+  - Security notices cannot be opted out of (422 `security_always_delivered`).
+  - Two edits of different fields at the same moment both survive. An edit that changes nothing sends no event.
+  - Each change emits `profile.updated` with the changed field names only, and is audited with field names only.
+- **aalai-dev-console 0.14.0:** the "User profile" tab edits the account and preferences (the raw form gains PATCH). "What's built" checks the account and a preferences edit.
+
 ## [0.3.0-alpha.1] - 2026-12-31
 
 Plan 4a, Task 1: the user-profile service (PF-03).
@@ -293,6 +307,7 @@ This is the Plan 1 foundation: the service framework, the API gateway, and the e
   - internal APIs are blocked, and headers that clients could spoof are stripped.
 - Tooling: a local runner (`scripts/dev.sh`), cross-service end-to-end tests and CI.
 
+[0.3.0-alpha.2]: https://github.com/mrachariyaai/aalai_user_management-/compare/v0.3.0-alpha.1...v0.3.0-alpha.2
 [0.3.0-alpha.1]: https://github.com/mrachariyaai/aalai_user_management-/compare/v0.2.0...v0.3.0-alpha.1
 [0.2.0]: https://github.com/mrachariyaai/aalai_user_management-/compare/v0.2.0-alpha.15...v0.2.0
 [0.2.0-alpha.15]: https://github.com/mrachariyaai/aalai_user_management-/compare/v0.2.0-alpha.14...v0.2.0-alpha.15
