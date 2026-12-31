@@ -42,5 +42,5 @@ scripts/dev.sh restart audit    # any command takes service names
   `aalai:gateway:`.
 - Keys: `var/keys/` (git-ignored), created by `scripts/gen_service_keys.py`; logs in
   `var/logs/`, PIDs in `var/run/`.
-- Audit chain check: `.venv/bin/python scripts/verify_audit_chain.py --env dev` (exit 1 if broken).
+- Audit chain check: `.venv/bin/python scripts/verify_audit_chain.py --env dev` (exit 1 if the chain or a personal-field digest is wrong).
 - Gateway options (JSON env values): `AALAI_GATEWAY_CORS_ORIGINS`, `AALAI_GATEWAY_EXTRA_ROUTES`.

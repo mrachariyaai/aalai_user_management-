@@ -5,41 +5,15 @@ import threading
 from datetime import datetime, timedelta, timezone
 
 import pytest
-from fastapi.testclient import TestClient
 from sqlalchemy import text
 from sqlalchemy.exc import DBAPIError
 
 from aalai_common.access import unclassified_routes
 from aalai_common.audit import AuditRecord, audit_event
-from aalai_common.config import REPO_ROOT, ServiceSettings
-from aalai_common.kv import MemoryKV
-from aalai_common.migrate import apply_migrations
+from aalai_common.config import REPO_ROOT
 from aalai_common.outbox import OutboxRelay
-from aalai_common.service_auth import ServiceSigner, generate_service_keys
-from aalai_common.testing import TestIssuer
-from aalai_audit import MIGRATIONS_DIR
+from aalai_common.service_auth import ServiceSigner
 from aalai_audit.chain import GENESIS, append, canonical_hash, verify_chain
-from aalai_audit.main import build_app
-
-SERVICES = ["audit", "events", "probe", "authorization", "authentication"]
-
-
-@pytest.fixture
-def env(pg, tmp_path):
-    keys = tmp_path / "keys"
-    generate_service_keys(SERVICES, keys)
-    services = tmp_path / "services.json"
-    services.write_text(json.dumps({n: f"http://{n}.test" for n in SERVICES}))
-    url = pg.create_database()
-    apply_migrations(url, [MIGRATIONS_DIR])
-    settings = ServiceSettings(service_name="audit", port=0, env="test", database_url=url,
-                               keys_dir=keys, services_file=services)
-    issuer = TestIssuer()
-    kv = MemoryKV()
-    app = build_app(settings, kv=kv, verifier=issuer.verifier(kv))
-    return {"app": app, "db": app.state.db, "keys": keys, "issuer": issuer, "url": url,
-            "client": TestClient(app, raise_server_exceptions=False)}
-
 
 def _rec(actor="usr_ALICE", action="probe.thing.created", source="probe", **kw) -> AuditRecord:
     return AuditRecord(source_service=source, actor_id=actor, actor_type="user", action=action,
@@ -105,7 +79,7 @@ def test_duplicate_id_ignored(env):
 
 
 @pytest.mark.parametrize("sql", ["update audit_events set action = 'x'", "delete from audit_events",
-                                 "truncate audit_events"])
+                                 "truncate audit_events cascade"])
 def test_update_and_delete_rejected(env, sql):
     _append(env, _rec())
     with pytest.raises(DBAPIError, match="append-only"):
@@ -166,7 +140,7 @@ def test_record_attributed_to_another_service_rejected(env):
 
 
 def test_subscribes_to_audit_recorded(env):
-    assert env["app"].state.subscriptions == ["audit.recorded"]
+    assert env["app"].state.subscriptions == ["audit.recorded", "identity.deleted"]
 
 
 def test_own_audit_records_are_appended_locally(env):
@@ -216,7 +190,8 @@ def test_internal_verify_endpoint(env):
     _append(env, _rec())
     token = ServiceSigner("probe", env["keys"]).token("audit")
     resp = env["client"].get("/internal/v1/audit/verify", headers={"Authorization": "Bearer " + token})
-    assert resp.json() == {"ok": True, "checked": 1, "first_bad_seq": None}
+    assert resp.json() == {"ok": True, "checked": 1, "first_bad_seq": None,
+                           "personal_ok": True, "personal_checked": 1, "personal_first_bad_seq": None}
     assert env["client"].get("/internal/v1/audit/verify").status_code == 401
 
 
@@ -225,7 +200,8 @@ def test_verify_script_exit_codes(env):
     seq = _append(env, _rec())
     ok = subprocess.run([sys.executable, script, "--database-url", env["url"]], capture_output=True, text=True)
     assert ok.returncode == 0, ok.stderr
-    assert json.loads(ok.stdout) == {"ok": True, "checked": 1, "first_bad_seq": None}
+    assert json.loads(ok.stdout) == {"ok": True, "checked": 1, "first_bad_seq": None,
+                                     "personal_ok": True, "personal_checked": 1, "personal_first_bad_seq": None}
     with env["db"].transaction() as c:
         c.execute(text("alter table audit_events disable trigger audit_events_append_only"))
         c.execute(text("update audit_events set action = 'x' where seq = :s"), {"s": seq})

@@ -18,7 +18,7 @@ from aalai_common.uow import UoW
 
 from . import SERVICE_NAME, __version__
 from .api import router
-from .chain import append
+from .chain import append, erase_personal
 
 log = logging.getLogger("aalai.audit")
 
@@ -34,6 +34,17 @@ def on_audit_recorded(uow: UoW, event: CloudEvent) -> None:
         raise ValidationFailed("source_mismatch", "Audit record source does not match the event source",
                                details={"event_source": event.source, "record_source": record.source_service})
     append(uow.conn, record)
+
+
+def on_identity_deleted(uow: UoW, event: CloudEvent) -> None:
+    """Erase a deleted person's personal fields. The audit record of this never names them."""
+    if event.source != "identity":
+        raise ValidationFailed("source_mismatch", "Only the identity service may report a deleted identity",
+                               details={"event_source": event.source})
+    identity_id = event.data.get("identity_id")
+    if not isinstance(identity_id, str) or not identity_id:
+        raise ValidationFailed("invalid_identity_event", "Event data has no identity_id")
+    uow.audit("audit.personal_fields.erased", details={"rows": erase_personal(uow.conn, identity_id)})
 
 
 class LocalAppendPublisher:
@@ -55,8 +66,9 @@ def build_app(settings: ServiceSettings, *, kv: KV | None = None,
               verifier: TokenVerifier | None = None) -> FastAPI:
     publisher = LocalAppendPublisher()
     app = create_service(settings, title="AALAI Audit", routers=[router],
-                         event_handlers={"audit.recorded": on_audit_recorded},
-                         subscriptions=["audit.recorded"], publisher=publisher,
+                         event_handlers={"audit.recorded": on_audit_recorded,
+                                         "identity.deleted": on_identity_deleted},
+                         subscriptions=["audit.recorded", "identity.deleted"], publisher=publisher,
                          verifier=verifier, kv=kv, version=__version__)
     publisher.db = app.state.db
     return app
