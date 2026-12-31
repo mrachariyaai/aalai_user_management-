@@ -144,6 +144,9 @@ def _auth(env, sub, **kw):
     return {"Authorization": "Bearer " + env["issuer"].token(sub, **kw)}
 
 
+MFA = ["otp", "totp", "mfa"]
+
+
 def test_unclassified_route_detected():
     app = FastAPI()
 
@@ -195,7 +198,7 @@ def test_openapi_has_access_extension(env):
 def test_public_self_tenant_platform_enforcement(env, path, sub, headers, status):
     h = dict(headers)
     if sub:
-        h.update(_auth(env, sub))
+        h.update(_auth(env, sub, amr=MFA))
     assert env["client"].get(path, headers=h).status_code == status
 
 
@@ -245,7 +248,7 @@ def test_handler_audit_not_duplicated(env):
 
 
 def test_denied_request_is_audited_as_denied(env):
-    env["client"].get("/v1/probe/platform", headers=_auth(env, "usr_ALICE"))
+    env["client"].get("/v1/probe/platform", headers=_auth(env, "usr_ALICE", amr=MFA))  # refused by authz
     env["client"].post("/v1/probe/audited")
     audits = _audits(env)
     assert [(a["result"], a["reason"]) for a in audits] == [("denied", "forbidden"), ("denied", "unauthenticated")]
@@ -392,7 +395,7 @@ def test_tenant_denial_is_recorded_against_the_targeted_tenant(env):
 
 
 def test_platform_scope_only_in_platform_routes_and_always_audited(env):
-    r = env["client"].get("/v1/probe/platform-count", headers=_auth(env, "usr_ADMIN"))
+    r = env["client"].get("/v1/probe/platform-count", headers=_auth(env, "usr_ADMIN", amr=MFA))
     assert r.status_code == 200, r.text
     (a,) = _audits(env)
     assert (a["action"], a["actor_id"], a["details"]) == ("platform.scope.used", "usr_ADMIN",
@@ -406,3 +409,63 @@ def test_database_transaction_cannot_open_platform_scope(env):
     with pytest.raises(TypeError):
         with env["db"].transaction(platform_scope=True):
             pass
+
+
+def test_platform_route_requires_mfa_amr(env, monkeypatch):
+    checks = []
+    authz = env["app"].state.authz
+    original = authz.check
+
+    def spy(*args, **kwargs):
+        checks.append(args)
+        return original(*args, **kwargs)
+
+    monkeypatch.setattr(authz, "check", spy)
+    c = env["client"]
+    for claims in ({}, {"amr": ["otp"]}, {"amr": ["otp", "totp"]}):
+        r = c.get("/v1/probe/platform", headers=_auth(env, "usr_ADMIN", **claims))
+        assert r.status_code == 403 and r.json()["error"]["code"] == "mfa_required"
+    assert checks == []  # refused before the authorization check
+    assert [(a["result"], a["reason"], a["actor_id"]) for a in _audits(env)] == \
+        [("denied", "mfa_required", "usr_ADMIN")] * 3
+    assert c.get("/v1/probe/platform", headers=_auth(env, "usr_ADMIN", amr=MFA)).status_code == 200
+    assert len(checks) == 1
+
+
+class _DownKV(MemoryKV):
+    def get(self, key):
+        raise ConnectionError("session store unreachable")
+
+    def set(self, key, value, ttl_s=None):
+        raise ConnectionError("session store unreachable")
+
+
+def test_revocation_store_down_is_503(env):
+    env["app"].state.verifier = env["issuer"].verifier(_DownKV())
+    r = env["client"].get("/v1/probe/me", headers=_auth(env, "usr_ALICE"))
+    assert r.status_code == 503
+    assert r.json()["error"]["code"] == "session_store_unavailable"
+
+
+def test_load_settings_uses_settings_cls(tmp_path, monkeypatch):
+    import uvicorn
+
+    import aalai_common.app as app_module
+
+    class ProbeSettings(ServiceSettings):
+        probe_flag: str = "default"
+
+    services = tmp_path / "services.json"
+    services.write_text(json.dumps({"events": "http://127.0.0.1:9111"}))
+    monkeypatch.setenv("AALAI_SERVICES_FILE", str(services))
+    monkeypatch.setenv("AALAI_PROBE_FLAG", "from-env")
+    monkeypatch.delenv("AALAI_PORT", raising=False)
+    s = app_module.load_settings("events", ProbeSettings)
+    assert (type(s), s.port, s.probe_flag) == (ProbeSettings, 9111, "from-env")
+    assert type(app_module.load_settings("events")) is ServiceSettings
+
+    built = []
+    monkeypatch.setattr(uvicorn, "run", lambda *a, **k: None)
+    monkeypatch.setattr(app_module, "configure_logging", lambda name: None)
+    app_module.serve("events", built.append, ProbeSettings)
+    assert [type(x) for x in built] == [ProbeSettings]

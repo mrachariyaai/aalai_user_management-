@@ -26,6 +26,10 @@ class ServiceSettings(BaseSettings):
     outbox_interval_s: float = 1.0
 
     @property
+    def master_key_path(self) -> Path:
+        return self.keys_dir / "master.key"
+
+    @property
     def db_name(self) -> str:
         name = "aalaipf_" + self.service_name.replace("-", "_")
         return name + "_test" if self.env == "test" else name

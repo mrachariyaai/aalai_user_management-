@@ -144,17 +144,18 @@ def create_service(settings: ServiceSettings, *, title: str, routers: Iterable[A
     return app
 
 
-def load_settings(service_name: str) -> ServiceSettings:
+def load_settings(service_name: str, settings_cls: type[ServiceSettings] = ServiceSettings) -> ServiceSettings:
     """Settings from ``AALAI_*`` env vars; the port defaults to the one in the service directory."""
-    base = ServiceSettings(service_name=service_name, port=0)
+    base = settings_cls(service_name=service_name, port=0)
     port = os.environ.get("AALAI_PORT") or urlparse(ServiceDirectory.load(base.services_file).url(service_name)).port
     return base.model_copy(update={"port": int(port)})
 
 
-def serve(service_name: str, build_app: Callable[[ServiceSettings], FastAPI]) -> None:
+def serve(service_name: str, build_app: Callable[[ServiceSettings], FastAPI],
+          settings_cls: type[ServiceSettings] = ServiceSettings) -> None:
     """Entry point for ``python -m aalai_<service>.main``: JSON logs, then uvicorn on the service port."""
     import uvicorn
 
-    settings = load_settings(service_name)
+    settings = load_settings(service_name, settings_cls)
     configure_logging(service_name)
     uvicorn.run(build_app(settings), host=settings.host, port=settings.port, log_config=None)

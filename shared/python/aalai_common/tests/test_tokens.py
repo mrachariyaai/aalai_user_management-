@@ -60,6 +60,21 @@ def test_revoked_session_rejected(issuer):
     assert e.value.code == "session_revoked"
 
 
+def test_revocation_store_down_never_skips_a_revocation():
+    class DownKV(MemoryKV):
+        def get(self, key):
+            raise ConnectionError("session store unreachable")
+
+        def set(self, key, value, ttl_s=None):
+            raise ConnectionError("session store unreachable")
+
+    revocations = SessionRevocations(DownKV())
+    for call in (revocations.is_revoked, revocations.revoke):
+        with pytest.raises(ServiceUnavailable) as e:
+            call("ses_X")
+        assert (e.value.status, e.value.code) == (503, "session_store_unavailable")
+
+
 class FakeClock:
     def __init__(self):
         self.t = 1000.0

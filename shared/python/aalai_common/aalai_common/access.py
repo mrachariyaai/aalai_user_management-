@@ -114,6 +114,8 @@ class _AccessDep:
             ctx.tenant_id = tenant  # set first, so a denial is recorded against the targeted tenant
             self._decide(request, ctx.principal, tenant)
         elif self.cls is AccessClass.PLATFORM:
+            if "mfa" not in ctx.principal.amr:
+                raise Forbidden("mfa_required", "Multi-factor sign-in is required")
             self._decide(request, ctx.principal, None)
             ctx.extra["platform_admin"] = True  # the only key to uow.platform_unit_of_work
         return ctx

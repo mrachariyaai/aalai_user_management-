@@ -28,6 +28,8 @@ class Principal(BaseModel):
 
 
 class SessionRevocations:
+    """Signed-out session ids. When the store cannot be reached, both calls fail closed (503)."""
+
     def __init__(self, kv: KV):
         self.kv = kv
 
@@ -36,10 +38,21 @@ class SessionRevocations:
         return f"auth:rev:sid:{sid}"
 
     def revoke(self, sid: str, ttl_s: int = 900) -> None:
-        self.kv.set(self._key(sid), "1", ttl_s=ttl_s)
+        try:
+            self.kv.set(self._key(sid), "1", ttl_s=ttl_s)
+        except Exception as e:
+            raise self._down(e) from e
 
     def is_revoked(self, sid: str) -> bool:
-        return self.kv.get(self._key(sid)) is not None
+        try:
+            return self.kv.get(self._key(sid)) is not None
+        except Exception as e:
+            raise self._down(e) from e
+
+    @staticmethod
+    def _down(e: Exception) -> ServiceUnavailable:
+        log.warning("session store unavailable (%s)", type(e).__name__)
+        return ServiceUnavailable("session_store_unavailable", "Sessions cannot be checked right now")
 
 
 class JwksCache:
