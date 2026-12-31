@@ -5,6 +5,22 @@ All notable changes to the AALAI platform. The format follows
 [Semantic Versioning](https://semver.org/spec/v2.0.0.html). [FEATURES.md](FEATURES.md)
 lists what each component does and its current version.
 
+## [0.2.0-alpha.7] - 2026-12-31
+
+Plan 2, Task 7.
+
+### Added
+- **aalai-authentication 0.1.0 (new, PF-02, port 8102):**
+  - token signing keys, created once, with a public key set at `/.well-known/jwks.json`; a newly added key starts signing only after every service has had time to fetch it;
+  - OpenID discovery at `/.well-known/openid-configuration`, with every URL taken from settings, never from request headers;
+  - access tokens (ES256, 600 s, `typ` `at+jwt`) that always carry a session id and no personal values;
+  - sessions with refresh tokens that rotate on every use and are stored only as hashes: 30 days idle, 90 days at most; a token reused within 5 s gets 409, and a later reuse ends the whole session and raises a security event;
+  - refresh by body or by an `aalai_rt` cookie (HttpOnly, SameSite=Strict, limited to the token path);
+  - logout, listing your own sessions, and ending one or all of them; revocation reaches every service before the database changes, and fails closed (503) when the session store is down;
+  - a revoked device ends that device's sessions, and a sweeper ends expired and idle sessions.
+- **aalai-dev-console 0.4.0:** a "Sessions & tokens" section with the discovery document, the key set and a refresh form.
+- `scripts/dev.sh`, CI and the end-to-end tests now include the authentication service.
+
 ## [0.2.0-alpha.6] - 2026-12-31
 
 Plan 2, Task 6.
@@ -121,6 +137,7 @@ This is the Plan 1 foundation: the service framework, the API gateway, and the e
   - internal APIs are blocked, and headers that clients could spoof are stripped.
 - Tooling: a local runner (`scripts/dev.sh`), cross-service end-to-end tests and CI.
 
+[0.2.0-alpha.7]: https://github.com/mrachariyaai/aalai_user_management-/compare/v0.2.0-alpha.6...v0.2.0-alpha.7
 [0.2.0-alpha.6]: https://github.com/mrachariyaai/aalai_user_management-/compare/v0.2.0-alpha.5...v0.2.0-alpha.6
 [0.2.0-alpha.5]: https://github.com/mrachariyaai/aalai_user_management-/compare/v0.2.0-alpha.4...v0.2.0-alpha.5
 [0.2.0-alpha.4]: https://github.com/mrachariyaai/aalai_user_management-/compare/v0.2.0-alpha.3...v0.2.0-alpha.4

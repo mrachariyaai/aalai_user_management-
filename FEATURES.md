@@ -1,6 +1,6 @@
 # AALAI Platform: Feature List
 
-Platform version: **0.2.0-alpha.6** (history in [CHANGELOG.md](CHANGELOG.md))
+Platform version: **0.2.0-alpha.7** (history in [CHANGELOG.md](CHANGELOG.md))
 
 ## Versioning
 
@@ -25,7 +25,7 @@ Platform version: **0.2.0-alpha.6** (history in [CHANGELOG.md](CHANGELOG.md))
 | `aalai-authentication` | PF-02 Authentication | 0.1.0 | In progress (Plan 2) | 0.2.0-alpha.7 |
 | `aalai-events` | PF-11 Events | 0.1.0 | Core done | 0.1.0 |
 | `aalai-audit` | PF-12 Audit | 0.2.0 | Core done | 0.1.0 |
-| `aalai-dev-console` | Dev console (testing UI, dev only) | 0.3.0 | Active, grows each task | 0.2.0-alpha.4 |
+| `aalai-dev-console` | Dev console (testing UI, dev only) | 0.4.0 | Active, grows each task | 0.2.0-alpha.4 |
 
 Planned components:
 
@@ -120,13 +120,25 @@ The tag in brackets is the version that added the feature: `[component version �
 - `[0.2.0 · 0.2.0-alpha.5]` A "Credentials & card" tab checks a pasted credential or card payload.
   - Sign-in and "my account" pages arrive with Plan 2 Tasks 7–8, and each later task adds its own section.
 - `[0.3.0 · 0.2.0-alpha.6]` An "Applications & agents" section: client lookup, and a helper that makes a test P-256 key and signs its registration proof in the browser.
+- `[0.4.0 · 0.2.0-alpha.7]` A "Sessions & tokens" section: the discovery document, the signing-key set and a refresh form.
 
-### PF-02 Authentication (planned in Plan 2)
+### PF-02 Authentication (`aalai-authentication`)
 
-- Passwordless sign-in: one-time codes (OTP), passkeys and QR login.
-- Two-factor and recovery: TOTP as a second factor, MFA step-up, recovery codes and account recovery.
-- Sessions: rotating refresh tokens and a signing-key set (JWKS).
-- An OIDC provider, and client credentials for agents.
+- `[0.1.0 · 0.2.0-alpha.7]` Signing keys and discovery:
+  - token signing keys are created once and published at `/.well-known/jwks.json`; a new key signs only after every service has had time to fetch it;
+  - OpenID discovery at `/.well-known/openid-configuration`, built from settings only.
+- `[0.1.0 · 0.2.0-alpha.7]` Access tokens: ES256, 600 s, `typ` `at+jwt`, always with a session id, never with personal values.
+- `[0.1.0 · 0.2.0-alpha.7]` Sessions:
+  - refresh tokens rotate on every use and are stored only as SHA-256; sessions last 30 days idle and 90 days at most;
+  - a token presented again within 5 s gets 409 (two tabs racing); later, the whole session ends and a high-severity security event is raised;
+  - refresh by body, or by the `aalai_rt` cookie (HttpOnly, SameSite=Strict, path `/v1/auth/token`, Secure in production);
+  - logout, your own session list, and ending one or all sessions;
+  - revocation is written to the shared store before the database, and with the store down the answer is 503, never a skipped check;
+  - a revoked device ends its sessions; a sweeper ends expired and idle ones (`session.expired`).
+- Planned in Plan 2:
+  - passwordless sign-in: one-time codes (OTP), passkeys and QR login;
+  - two-factor and recovery: TOTP, MFA step-up, recovery codes and account recovery;
+  - an OIDC provider, and client credentials for agents.
 
 ### PF-11 Events (`aalai-events`)
 
