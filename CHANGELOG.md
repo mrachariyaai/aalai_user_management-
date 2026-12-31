@@ -5,6 +5,22 @@ All notable changes to the AALAI platform. The format follows
 [Semantic Versioning](https://semver.org/spec/v2.0.0.html). [FEATURES.md](FEATURES.md)
 lists what each component does and its current version.
 
+## [0.2.0] - 2026-12-31
+
+Plan 2 complete: identity and authentication, merged to `main`. This release adds the fixes from the whole-branch final review.
+
+### Security
+- **aalai-common 0.3.1:** a mobile number written with the trunk zero (`+91 0 98765 43210`, `+91 (0) …`, `0091 0 …`) is the same person as `+91 98765 43210`; a `+91` number must be 10 digits starting 6–9.
+- **aalai-authentication 0.8.0 / aalai-identity 0.7.0:** removing an email or mobile is a factor change. It moved from `DELETE /v1/identity/me/identifiers/{id}` to `DELETE /v1/auth/identifiers/{id}`, behind the same rule as adding one (a recent, non-QR sign-in; MFA once a second factor exists). Identity removes it through an internal endpoint only authentication may call. The old public route is gone.
+- **aalai-authentication 0.8.0:** one network can no longer block a person's sign-in codes: the 5-per-15-minutes budget and the 30 s cooldown count per address and client IP; a cap of 30 codes per address per hour across all IPs remains and raises a high-severity `otp_flood` alert.
+
+### Fixed
+- **aalai-authentication 0.8.0:** a person with a passkey but no authenticator app who signs in by one-time code also gets a recovery-only `mfa_token`, so after losing the passkey they can recover by a second email or mobile and replace it. The session that adds an account's first passkey or TOTP may make recovery codes within the next 10 minutes.
+- **aalai-dev-console 0.12.0:** the Services tab says "not built yet (Plan N)" for services that are planned, not "down"; "My account" removes identifiers through the new route; the Recovery tab keeps a recovery-only token.
+
+### Documentation
+- The plan records the moved route, the per-IP code limits and the client-assertion audience (the issuer).
+
 ## [0.2.0-alpha.15] - 2026-12-31
 
 Plan 2, Task 14. No component changes: wiring checks and tests.
@@ -261,6 +277,7 @@ This is the Plan 1 foundation: the service framework, the API gateway, and the e
   - internal APIs are blocked, and headers that clients could spoof are stripped.
 - Tooling: a local runner (`scripts/dev.sh`), cross-service end-to-end tests and CI.
 
+[0.2.0]: https://github.com/mrachariyaai/aalai_user_management-/compare/v0.2.0-alpha.15...v0.2.0
 [0.2.0-alpha.15]: https://github.com/mrachariyaai/aalai_user_management-/compare/v0.2.0-alpha.14...v0.2.0-alpha.15
 [0.2.0-alpha.14]: https://github.com/mrachariyaai/aalai_user_management-/compare/v0.2.0-alpha.13...v0.2.0-alpha.14
 [0.2.0-alpha.13]: https://github.com/mrachariyaai/aalai_user_management-/compare/v0.2.0-alpha.12...v0.2.0-alpha.13

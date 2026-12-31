@@ -1,6 +1,6 @@
 # AALAI Platform: Feature List
 
-Platform version: **0.2.0-alpha.15** (history in [CHANGELOG.md](CHANGELOG.md))
+Platform version: **0.2.0** (history in [CHANGELOG.md](CHANGELOG.md))
 
 ## Versioning
 
@@ -19,13 +19,13 @@ Platform version: **0.2.0-alpha.15** (history in [CHANGELOG.md](CHANGELOG.md))
 
 | Component | Feature | Version | Status | Since |
 | --- | --- | --- | --- | --- |
-| `aalai-common` | Service framework (shared library) | 0.3.0 | Active | 0.1.0 |
+| `aalai-common` | Service framework (shared library) | 0.3.1 | Active | 0.1.0 |
 | `aalai-gateway` | API gateway (the only public entry point) | 0.2.0 | Active | 0.1.0 |
-| `aalai-identity` | PF-01 Identity | 0.6.0 | In progress (Plan 2) | 0.2.0-alpha.1 |
-| `aalai-authentication` | PF-02 Authentication | 0.7.0 | In progress (Plan 2) | 0.2.0-alpha.7 |
+| `aalai-identity` | PF-01 Identity | 0.7.0 | Core done (Plan 2) | 0.2.0-alpha.1 |
+| `aalai-authentication` | PF-02 Authentication | 0.8.0 | Core done (Plan 2) | 0.2.0-alpha.7 |
 | `aalai-events` | PF-11 Events | 0.1.0 | Core done | 0.1.0 |
 | `aalai-audit` | PF-12 Audit | 0.2.0 | Core done | 0.1.0 |
-| `aalai-dev-console` | Dev console (testing UI, dev only) | 0.11.0 | Active, grows each task | 0.2.0-alpha.4 |
+| `aalai-dev-console` | Dev console (testing UI, dev only) | 0.12.0 | Active, grows each task | 0.2.0-alpha.4 |
 
 Planned components:
 
@@ -67,6 +67,7 @@ The tag in brackets is the version that added the feature: `[component version �
 - `[0.2.1 · 0.2.0-alpha.3]` Calls between services no longer write request URLs to the log: the `httpx` and `httpcore` loggers are set to WARNING.
 - `[0.2.0 · 0.2.0-alpha.1]` Platform routes require MFA. If the session store is down, requests fail closed with 503 rather than skipping the revocation check.
 - `[0.3.0 · 0.2.0-alpha.13]` A person's token held by an application is refused on SELF, TENANT and PLATFORM routes (403 `user_required`) unless the route opts in with `application_tokens=True`.
+- `[0.3.1 · 0.2.0]` Mobile numbers written with the trunk zero after `+91` (`+91 0 …`, `+91 (0) …`, `0091 0 …`) are the same identity; a `+91` number must be 10 digits starting 6–9.
 
 ### API gateway (`aalai-gateway`)
 
@@ -107,6 +108,7 @@ The tag in brackets is the version that added the feature: `[component version �
   - redirect URIs: absolute `https` (plain `http` only for localhost), no fragment or user info, 1 to 10;
   - the authentication service looks clients up through `GET /internal/v1/clients/{id}`.
 - `[0.6.0 · 0.2.0-alpha.13]` Tokens issued to an application cannot register or list applications and agents, or use any `/me` route.
+- `[0.7.0 · 0.2.0]` Removing an email or mobile goes through authentication (`DELETE /v1/auth/identifiers/{id}`), which calls identity's internal endpoint; identity's public removal route is gone. The last identifier still cannot be removed.
 
 ### Dev console (`aalai-dev-console`, dev only)
 
@@ -130,6 +132,7 @@ The tag in brackets is the version that added the feature: `[component version �
 - `[0.9.0 · 0.2.0-alpha.12]` A "Recovery" section: recover with a recovery code, or by a second channel using the MFA step's token and the dev inbox.
 - `[0.10.0 · 0.2.0-alpha.13]` An "OIDC" section: authorize as a test application, exchange the code, call userinfo, and get a client-credentials token with an assertion signed in the browser.
 - `[0.11.0 · 0.2.0-alpha.14]` A "What's built" page opens first: every component and delivered feature (from `FEATURES.md`), the planned components, and "Run all checks", which tests the running platform end to end through the gateway with a new `@example.test` person and shows pass or fail for each check.
+- `[0.12.0 · 0.2.0]` The Services tab names services that are not built yet ("not built yet (Plan N)") instead of showing them down; "My account" removes identifiers through `/v1/auth/identifiers/{id}`.
 
 ### PF-02 Authentication (`aalai-authentication`)
 
@@ -178,6 +181,11 @@ The tag in brackets is the version that added the feature: `[component version �
   - ID tokens (ES256) with `nonce`, `auth_time` and `amr`; the only scope is `openid`; an application's sessions refresh only at `/v1/oauth/token`;
   - client credentials for applications and agents: `private_key_jwt` with `aud` = the issuer, at most 5 minutes, each assertion used once; a 600 s token, no refresh token;
   - a person's token held by an application reaches only userinfo and sign-out: never the person's account, factors, sessions, tenants or platform routes.
+- `[0.8.0 · 0.2.0]` Final-review fixes:
+  - removing an email or mobile is a factor change (`DELETE /v1/auth/identifiers/{id}`): a recent, non-QR sign-in, and MFA once a second factor exists;
+  - a passkey holder without TOTP who signs in by one-time code also gets a recovery-only `mfa_token`, so a lost passkey can be replaced through a second email or mobile;
+  - the session that adds an account's first second factor may make recovery codes within 10 minutes;
+  - sign-in code limits count per address and client IP, so one network cannot block a person; 30 codes per address per hour across all IPs raises a high-severity alert.
 
 ### PF-11 Events (`aalai-events`)
 

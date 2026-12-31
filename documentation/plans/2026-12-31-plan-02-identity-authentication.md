@@ -394,7 +394,10 @@ tests build the app on `pg.create_database()` + `apply_migrations` with `MemoryK
     "is_primary"}]`.
   - `DELETE /v1/identity/me/identifiers/{id}` (SELF): the last one → 409
     `last_identifier`; another identity's → 404. Audit `identity.identifier.removed`
-    (details `{"type"}` only).
+    (details `{"type"}` only). *(Changed by the final review: removing an identifier is a
+    factor change, so the public route is now `DELETE /v1/auth/identifiers/{id}` in
+    `authentication`, behind `guard_factor_setup`, calling an INTERNAL identity endpoint
+    that only `authentication` may call. The 409/404 rules and the audit are unchanged.)*
 
 - [ ] **Step 1: Write failing tests**:
   - `test_create_with_identifier_and_lookup_by_any_spelling` (Review Focus 2);
@@ -673,7 +676,10 @@ tests build the app on `pg.create_database()` + `apply_migrations` with `MemoryK
     attempt count and the destination encrypted with `aad = otp_id`, TTL 300 s. Codes
     compare in constant time; success deletes the entry; the 5th failure deletes it.
   - Limits (429 `rate_limited`, `Retry-After`): per destination 5 sends / 15 min plus a
-    30 s resend cooldown; per IP 30 sends / hour. 10 failed codes for one destination
+    30 s resend cooldown; per IP 30 sends / hour. *(Changed by the final review: the
+    5 / 15 min budget and the cooldown count per (destination, client IP), so one IP
+    cannot starve a person's sign-in; a cross-IP cap of 30 sends per destination per hour
+    remains and raises `security.detected` `otp_flood` (high).)* 10 failed codes for one destination
     from one client IP in an hour → that IP is locked out of that destination for 15
     minutes (429 `otp_locked`; ruled during execution so nobody can lock someone else
     out). 10 failures for one destination from all IPs → `security.detected` `{"kind":
