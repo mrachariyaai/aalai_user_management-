@@ -138,6 +138,27 @@ def _window(now: float, length_s: int) -> tuple[int, int]:
     return int(now // length_s), math.ceil(length_s - now % length_s)
 
 
+def _hold(kv: FailClosedKV, key: str, seconds: int, now: float) -> int:
+    """Claim ``key`` for ``seconds`` from ``now``: 0 if claimed, else the whole seconds the holder has left.
+
+    The value is the time it is held until by the app's clock, which decides; the KV expiry only cleans up.
+    """
+    until = repr(now + seconds)
+    if kv.setnx(key, until, seconds):
+        return 0
+    held = kv.get(key)
+    if held is not None and float(held) > now:
+        return math.ceil(float(held) - now)
+    kv.set(key, until, seconds)  # past its time by this clock
+    return 0
+
+
+def _held(kv: FailClosedKV, key: str, now: float) -> int:
+    """The whole seconds ``key``, claimed by ``_hold``, is held for yet: 0 if it is not."""
+    until = kv.get(key)
+    return math.ceil(float(until) - now) if until is not None and float(until) > now else 0
+
+
 class OtpLimits:
     """How often a destination and an IP may be sent codes, and the lock on an IP guessing at one.
 
@@ -150,25 +171,14 @@ class OtpLimits:
         self.index_key = index_key
         self.clock = clock
 
-    def _hold(self, key: str, seconds: int, now: float) -> int:
-        """Claim ``key`` for ``seconds``: 0 if claimed, else the whole seconds the holder has left."""
-        until = repr(now + seconds)
-        if self.kv.setnx(key, until, seconds):
-            return 0
-        held = self.kv.get(key)
-        if held is not None and float(held) > now:
-            return math.ceil(float(held) - now)
-        self.kv.set(key, until, seconds)  # past its time by this clock: the KV expiry only cleans up
-        return 0
-
     def _client(self, ip: str | None) -> str:
         return blind_index(self.index_key, f"ip:{ip or 'unknown'}")
 
     def check_lock(self, index: str, ip: str | None) -> None:
         """429 ``otp_locked`` while this IP is locked out of the destination."""
-        until, now = self.kv.get(f"otp-dest:{index}:ip:{self._client(ip)}:lock"), self.clock()
-        if until is not None and float(until) > now:
-            raise OtpLocked(math.ceil(float(until) - now))
+        wait = _held(self.kv, f"otp-dest:{index}:ip:{self._client(ip)}:lock", self.clock())
+        if wait:
+            raise OtpLocked(wait)
 
     def check_send(self, index: str, ip: str | None) -> None:
         """Count a send; 429 ``otp_locked`` or ``rate_limited`` (with ``retry_after``) if it may not go."""
@@ -177,7 +187,7 @@ class OtpLimits:
         window, retry = _window(now, IP_WINDOW_S)
         if self.kv.incr(f"otp-ip:{self._client(ip)}:sends:{window}", IP_WINDOW_S + 1) > IP_SENDS:
             raise _rate_limited(retry)
-        wait = self._hold(f"otp-dest:{index}:cooldown", RESEND_AFTER_S, now)
+        wait = _hold(self.kv, f"otp-dest:{index}:cooldown", RESEND_AFTER_S, now)
         if wait:
             raise _rate_limited(wait)
         window, retry = _window(now, DESTINATION_WINDOW_S)
@@ -194,7 +204,7 @@ class OtpLimits:
         client = f"otp-dest:{index}:ip:{self._client(ip)}"
         if self.kv.incr(f"{client}:failures:{window}", FAILURE_WINDOW_S + 1) < LOCK_AFTER_FAILURES:
             return InvalidOtp(alarm=alarm)
-        held = self._hold(f"{client}:lock", LOCK_S, now)
+        held = _hold(self.kv, f"{client}:lock", LOCK_S, now)
         # Counted afresh after a lock, so one more failure once it is over does not lock again.
         self.kv.delete(f"{client}:failures:{window}")
         return OtpLocked(held or LOCK_S, alarm=alarm)

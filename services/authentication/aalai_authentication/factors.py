@@ -2,12 +2,17 @@
 
 Once a person holds a second factor (a TOTP in use, or any passkey), changing any of their factors
 needs a multi-factor session (``mfa`` in its ``amr``); otherwise one factor alone could replace or
-remove the other. Before that, any session of theirs may.
+remove the other. Before that, adding a factor (enrolling or confirming a TOTP, registering a
+passkey, recovery codes) needs a session started within ``factor_setup_max_age_s`` (600 s), as the
+sessions table has it, not the access token: an old session, as a stolen token or a device left
+signed in may hold one, cannot add a factor of its own to the account. Removing one needs neither.
 
 Changes to one person's factors are made one at a time: each takes a transaction-scoped advisory
 lock for the person before the check, so what the check found holds until the change commits.
 """
 from __future__ import annotations
+
+from datetime import datetime
 
 from sqlalchemy import text
 from sqlalchemy.engine import Connection
@@ -23,9 +28,34 @@ def holds_second_factor(conn: Connection, identity_id: str) -> bool:
         {"identity_id": identity_id}).first() is not None
 
 
-def guard_factor_change(conn: Connection, principal: Principal) -> None:
-    """First in a transaction that changes the person's factors: 403 ``mfa_required`` if it may not."""
+def _one_at_a_time(conn: Connection, principal: Principal) -> None:
     conn.execute(text("select pg_advisory_xact_lock(hashtext('aalai.authenticators.' || :identity_id))"),
                  {"identity_id": principal.sub})
+
+
+def _mfa_required() -> Forbidden:
+    return Forbidden("mfa_required", "Sign in with a second factor to change your sign-in factors")
+
+
+def guard_factor_change(conn: Connection, principal: Principal) -> None:
+    """First in a transaction that removes one of the person's factors: 403 ``mfa_required`` if it may not."""
+    _one_at_a_time(conn, principal)
     if "mfa" not in principal.amr and holds_second_factor(conn, principal.sub):
-        raise Forbidden("mfa_required", "Sign in with a second factor to change your sign-in factors")
+        raise _mfa_required()
+
+
+def guard_factor_setup(conn: Connection, principal: Principal, *, now: datetime, max_age_s: int) -> None:
+    """First in a transaction that adds a factor for the person: 403 if it may not.
+
+    ``mfa_required`` once they hold a second factor, as for any change; before that,
+    ``reauthentication_required`` unless this session started at most ``max_age_s`` before ``now``.
+    """
+    _one_at_a_time(conn, principal)
+    if holds_second_factor(conn, principal.sub):
+        if "mfa" not in principal.amr:
+            raise _mfa_required()
+        return
+    started = conn.execute(text("select created_at from sessions where id = :sid and identity_id = :identity_id"),
+                           {"sid": principal.sid, "identity_id": principal.sub}).scalar()
+    if started is None or (now - started).total_seconds() > max_age_s:
+        raise Forbidden("reauthentication_required", "Sign in again to add a first factor")

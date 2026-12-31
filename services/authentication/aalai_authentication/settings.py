@@ -17,6 +17,9 @@ class AuthSettings(ServiceSettings):
     otp_ttl_s: int = 300
     otp_max_attempts: int = 5
     qr_ttl_s: int = 120
+    # Without a second factor yet, adding one needs a session started within this: someone holding
+    # an old session (a stolen token, a device left signed in) cannot add a factor of their own.
+    factor_setup_max_age_s: int = 600
     webauthn_rp_id: str = "localhost"
     webauthn_rp_name: str = "AALAI"
     webauthn_origins: list[str] = PORTAL_ORIGINS

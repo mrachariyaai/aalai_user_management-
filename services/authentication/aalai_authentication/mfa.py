@@ -12,13 +12,22 @@ request that first sets the token's consumed-marker (``setnx``), inside the unit
 spends the code: of two racing right answers one makes a session, and the other's transaction,
 and so its code, is rolled back.
 
+Wrong codes are counted per person too, across all their MFA tokens, TOTP and recovery code
+alike, in fixed windows aligned to the clock and keyed by their AALAI ID: 10 in an hour lock MFA
+for them for 15 minutes (429 ``mfa_locked``, with Retry-After), and its count starts again from
+zero, so one more failure once the lock is over does not lock again. The lock is checked before
+an attempt is counted and before any code is compared, so a locked attempt spends nothing. The
+lock emits ``security.detected`` ``mfa_lockout`` once a window. Only the second factor is locked:
+whoever proves a first factor still gets a token, but no session until the lock is over.
+
 Recovery codes come ten at a time, as ``XXXXX-XXXXX``: 50 random bits each, base32. They are
 shown once and kept as an HMAC (key derived for ``authentication:recovery-code:v1``) of the AALAI
 ID and the code. Case, hyphens and spaces do not matter when one is typed. A code works once (a
 conditional update revokes it), and a new set revokes the codes left of the last.
 
-Without the KV no MFA step starts or ends: 503 ``mfa_store_unavailable``. Tokens and codes never
-reach logs, events, audit records or error messages.
+Without the KV no MFA step starts or ends, and no lock or count is skipped: 503
+``mfa_store_unavailable``. Tokens and codes never reach logs, events, audit records or error
+messages.
 """
 from __future__ import annotations
 
@@ -33,13 +42,13 @@ from typing import Callable
 from sqlalchemy import text
 from sqlalchemy.engine import Connection
 
-from aalai_common.errors import AalaiError
+from aalai_common.errors import AalaiError, RateLimited
 from aalai_common.ids import new_id
 from aalai_common.keys import FieldCipher
 from aalai_common.kv import KV
 
 from .identity_client import DeviceInfo
-from .otp import FailClosedKV
+from .otp import FailClosedKV, _held, _hold, _window
 from .sessions import MAX_TOKEN_LENGTH, token_hash
 
 MFA_DEVICE_KEY_LABEL = "authentication:mfa-device:v1"  # encrypts the device in an MFA token's record
@@ -50,6 +59,7 @@ MFA_TOKEN_BYTES = 32
 RECOVERY_CODES = 10
 RECOVERY_ALPHABET = "ABCDEFGHIJKLMNOPQRSTUVWXYZ234567"  # base32 (RFC 4648): 5 bits a character
 RECOVERY_CODE_CHARS = 10  # 50 bits
+LOCK_AFTER_FAILURES, FAILURE_WINDOW_S, LOCK_S = 10, 3600, 900  # a person's wrong codes, over all their tokens
 
 
 class MfaKV(FailClosedKV):
@@ -75,13 +85,28 @@ class MfaChallenge:
 
 
 class MfaRefused(AalaiError):
-    """A refused MFA step. ``challenge`` is the one it was for, when the token still named one."""
+    """A refused MFA step. ``challenge`` is the one it was for, when the token still named one.
+
+    ``alarm``: this refusal is the one that raises the person's alarm.
+    """
 
     default_status = 400
 
-    def __init__(self, code: str, message: str, challenge: MfaChallenge | None = None):
-        super().__init__(code, message)
+    def __init__(self, code: str, message: str, challenge: MfaChallenge | None = None, *,
+                 details: dict | None = None, alarm: bool = False):
+        super().__init__(code, message, details=details)
         self.challenge = challenge
+        self.alarm = alarm
+
+
+class MfaLocked(MfaRefused, RateLimited):
+    """Too many wrong codes for this person, over all their MFA tokens: 429, with Retry-After."""
+
+    default_status = 429
+
+    def __init__(self, retry_after: int, challenge: MfaChallenge, *, alarm: bool = False):
+        super().__init__("mfa_locked", "Too many wrong codes; try again later", challenge,
+                         details={"retry_after": retry_after}, alarm=alarm)
 
 
 def invalid_mfa_token(challenge: MfaChallenge | None = None) -> MfaRefused:
@@ -117,9 +142,13 @@ class MfaChallenges:
         """Count one attempt at the challenge ``token`` stands for: the challenge, if it may be tried.
 
         ``device``, when given, must be the one the sign-in began on. ``MfaRefused``
-        (``invalid_mfa_token``) otherwise, and for a token unknown, expired, complete, or out of attempts.
+        (``invalid_mfa_token``) otherwise, and for a token unknown, expired, complete, or out of attempts;
+        ``MfaLocked`` while MFA is locked for the person, before anything is counted.
         """
         challenge = self._live(token)
+        wait = _held(self.kv, f"{_person(challenge)}:lock", self.clock())
+        if wait:
+            raise MfaLocked(wait, challenge)
         if device is not None and device != challenge.device:  # someone else's copy, or a confused client
             self.kv.delete(f"mfa:{challenge.key}")
             raise invalid_mfa_token(challenge)
@@ -132,10 +161,22 @@ class MfaChallenges:
         return replace(challenge, attempt=attempt)
 
     def failed(self, challenge: MfaChallenge) -> MfaRefused:
-        """A wrong code: the refusal to answer with. The last attempt allowed ends the challenge."""
+        """A wrong code: the refusal to answer with. The last attempt allowed ends the challenge.
+
+        Counted for the person too: the one that makes 10 in the hour locks MFA for them (``MfaLocked``).
+        """
         if challenge.attempt >= self.max_attempts:
             self.kv.delete(f"mfa:{challenge.key}")
-        return invalid_mfa_code(challenge)
+        now = self.clock()
+        window, _ = _window(now, FAILURE_WINDOW_S)
+        person = _person(challenge)
+        if self.kv.incr(f"{person}:failures:{window}", FAILURE_WINDOW_S + 1) < LOCK_AFTER_FAILURES:
+            return invalid_mfa_code(challenge)
+        held = _hold(self.kv, f"{person}:lock", LOCK_S, now)
+        # Counted afresh after a lock, so one more failure once it is over does not lock again.
+        self.kv.delete(f"{person}:failures:{window}")
+        alarm = self.kv.setnx(f"{person}:alarm:{window}", "1", FAILURE_WINDOW_S + 1)  # once a window
+        return MfaLocked(held or LOCK_S, challenge, alarm=alarm)
 
     def complete(self, challenge: MfaChallenge) -> None:
         """End the challenge as done, once: ``invalid_mfa_token`` if a racing request did it first.
@@ -162,6 +203,11 @@ class MfaChallenges:
             self.kv.delete(f"mfa:{key}")
             raise invalid_mfa_token(challenge)
         return challenge
+
+
+def _person(challenge: MfaChallenge) -> str:
+    """Where the KV keeps the person's MFA lock and their count of wrong codes."""
+    return f"mfa-identity:{challenge.identity_id}"
 
 
 def _typed(code: str) -> str | None:

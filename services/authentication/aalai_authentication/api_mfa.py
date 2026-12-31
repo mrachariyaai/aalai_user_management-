@@ -3,7 +3,10 @@
 A sign-in by a code for someone with a TOTP in use answers ``mfa_required`` and an MFA token
 instead of a session (``mfa_step``). ``POST /v1/auth/mfa/verify`` takes that token with a TOTP
 code or a recovery code, and makes the session for the device of the request that began the
-sign-in, in the refresh delivery it asked for unless this request asks for its own.
+sign-in, in the refresh delivery it asked for unless this request asks for its own. Too many
+wrong codes for one person lock it for them: 429 ``mfa_locked`` (``mfa.MfaChallenges``).
+
+Who may enrol, confirm or regenerate is decided by ``factors.guard_factor_setup``.
 """
 from __future__ import annotations
 
@@ -20,7 +23,7 @@ from aalai_common.context import RequestContext
 from aalai_common.errors import Forbidden
 from aalai_common.uow import unit_of_work
 
-from .factors import guard_factor_change
+from .factors import guard_factor_setup
 from .identity_client import DeviceInfo
 from .logins import direct_user, signed_in
 from .mfa import MfaRefused
@@ -62,9 +65,10 @@ def mfa_step(request: Request, ctx: RequestContext, *, identity_id: str, method:
 def enroll_totp(request: Request, ctx: RequestContext = Depends(direct_user)):
     """A new TOTP, in use once one of its codes confirms it. Its secret is shown here only."""
     state = request.app.state
+    now = utc(state.clock)
     with unit_of_work(state.db, ctx) as uow:
-        guard_factor_change(uow.conn, ctx.principal)
-        enrolment = state.totp.enroll(uow.conn, ctx.principal.sub, now=utc(state.clock))
+        guard_factor_setup(uow.conn, ctx.principal, now=now, max_age_s=state.settings.factor_setup_max_age_s)
+        enrolment = state.totp.enroll(uow.conn, ctx.principal.sub, now=now)
         uow.audit("auth.totp.enrolled", resource_type="authenticator", resource_id=enrolment.authenticator_id)
     return JSONResponse({"authenticator_id": enrolment.authenticator_id, "secret": enrolment.secret,
                          "otpauth_uri": enrolment.otpauth_uri}, status_code=201, headers=NO_STORE)
@@ -74,9 +78,10 @@ def enroll_totp(request: Request, ctx: RequestContext = Depends(direct_user)):
 def confirm_totp(body: CodeBody, request: Request, ctx: RequestContext = Depends(direct_user)):
     """Put the enrolled TOTP in use with one of its codes, in place of the one in use: its status."""
     state = request.app.state
+    now = utc(state.clock)
     with unit_of_work(state.db, ctx) as uow:
-        guard_factor_change(uow.conn, ctx.principal)
-        authenticator_id = state.totp.confirm(uow.conn, ctx.principal.sub, body.code, now=utc(state.clock))
+        guard_factor_setup(uow.conn, ctx.principal, now=now, max_age_s=state.settings.factor_setup_max_age_s)
+        authenticator_id = state.totp.confirm(uow.conn, ctx.principal.sub, body.code, now=now)
         uow.audit("auth.totp.confirmed", resource_type="authenticator", resource_id=authenticator_id)
         return totp_status(uow.conn, ctx.principal.sub)
 
@@ -85,9 +90,10 @@ def confirm_totp(body: CodeBody, request: Request, ctx: RequestContext = Depends
 def generate_recovery_codes(request: Request, ctx: RequestContext = Depends(direct_user)):
     """Ten new recovery codes, shown here only, in place of the codes left."""
     state = request.app.state
+    now = utc(state.clock)
     with unit_of_work(state.db, ctx) as uow:
-        guard_factor_change(uow.conn, ctx.principal)
-        first_id, codes = state.recovery_codes.generate(uow.conn, ctx.principal.sub, now=utc(state.clock))
+        guard_factor_setup(uow.conn, ctx.principal, now=now, max_age_s=state.settings.factor_setup_max_age_s)
+        first_id, codes = state.recovery_codes.generate(uow.conn, ctx.principal.sub, now=now)
         uow.audit("auth.recovery_codes.generated", resource_type="authenticator", resource_id=first_id,
                   details={"count": len(codes)})
     return JSONResponse({"codes": codes}, status_code=201, headers=NO_STORE)
@@ -110,6 +116,8 @@ def _refused(request: Request, ctx: RequestContext, refused: MfaRefused, method:
         uow.audit("auth.mfa.failed", resource_type="mfa_challenge",
                   resource_id=challenge.challenge_id if challenge else None, result="denied", reason=refused.code,
                   details={"method": method})
+        if refused.alarm:  # names nobody: the login event says whose
+            uow.emit("security.detected", {"kind": "mfa_lockout", "severity": "high"})
 
 
 @router.post("/v1/auth/mfa/verify")

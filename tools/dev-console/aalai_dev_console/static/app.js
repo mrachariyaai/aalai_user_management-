@@ -186,6 +186,9 @@ async function makeCall(request) {
       if (data.status === 403 && errorCode(data.body) === "mfa_required") {
         entry.summary += ": mfa_required. This needs a multi-factor session: sign in again with a passkey, or with"
           + " a code and then a TOTP or recovery code";
+      } else if (data.status === 403 && errorCode(data.body) === "reauthentication_required") {
+        entry.summary += ": reauthentication_required. This session is more than 10 minutes old:"
+          + " sign in again to add a first factor";
       }
       entry.body = data.body;
       reply = { status: data.status, body: data.body };

@@ -255,8 +255,8 @@
         <form method="post" autocomplete="off" id="passkey-register-form">
           <h2>Register a passkey</h2>
           <p class="hint">Signed in only. POST /v1/auth/passkeys/register/options, the browser's passkey prompt, then
-            POST /v1/auth/passkeys/register/verify. Once you hold a second factor, it needs a multi-factor session
-            (see the MFA tab).</p>
+            POST /v1/auth/passkeys/register/verify. Once you hold a second factor, it needs a multi-factor session;
+            before that, a session from the last 10 minutes (see the MFA tab).</p>
           <label>Name (optional) <input name="name" maxlength="100"></label>
           <button>Register a passkey</button>
         </form>
@@ -278,7 +278,8 @@
         <p class="hint">TOTP is an optional second factor: once it is on, a sign-in with a code also asks for a TOTP
           code or a recovery code. Once you hold a second factor (TOTP or a passkey), changing any sign-in factor
           needs a multi-factor session, or the answer is 403 mfa_required: sign in with a passkey, or with a code and
-          then the second factor.</p>
+          then the second factor. Before that, adding your first factor (TOTP, recovery codes or a passkey) needs a
+          session from the last 10 minutes, or the answer is 403 reauthentication_required: sign in again.</p>
         <form method="post" autocomplete="off" data-call="enrollTotp">
           <h2>1. Enrol TOTP</h2>
           <p class="hint">POST /v1/auth/totp/enroll. The secret is shown once, here, as text: type it, or the otpauth

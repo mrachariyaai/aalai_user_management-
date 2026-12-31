@@ -17,6 +17,7 @@ from sqlalchemy import text
 
 from aalai_authentication.identity_client import DeviceInfo
 from aalai_authentication.main import build_app
+from aalai_authentication.settings import AuthSettings
 from aalai_common.access import AccessClass, StaticAuthz, access
 from aalai_common.app import create_service
 from aalai_common.config import ServiceSettings
@@ -374,7 +375,7 @@ def test_mfa_token_five_attempts_then_dead(env):
     assert _authenticators(env, person["auth"])["recovery_codes_left"] == 10
 
 
-def test_mfa_store_down_is_503(env):
+def test_mfa_store_down_is_503(env, monkeypatch):
     kv = env["kv"]
     person = _person(env)
     secret = _with_totp(env, person)["secret"]
@@ -386,6 +387,121 @@ def test_mfa_store_down_is_503(env):
         assert (resp.status_code, _error(resp)) == (503, "mfa_store_unavailable"), down
         setattr(kv, down, False)
     assert _mfa(env, token, "totp", _totp(env, secret)).status_code == 200  # nothing was counted or spent
+
+    # The person's lock and their count of wrong codes are kept there too: neither is ever skipped.
+    get, incr = kv.get, kv.incr
+
+    def unreachable(*args):
+        raise ConnectionError("key-value store unreachable (test)")
+
+    _next_step(env)
+    token = _mfa_token(env)
+    monkeypatch.setattr(kv, "incr", lambda key, ttl_s=None: (unreachable if key.startswith("mfa-identity:")
+                                                              else incr)(key, ttl_s))
+    resp = _mfa(env, token, "totp", _wrong(_totp(env, secret)))
+    assert (resp.status_code, _error(resp)) == (503, "mfa_store_unavailable")  # a wrong code it cannot count
+    monkeypatch.setattr(kv, "incr", incr)
+    monkeypatch.setattr(kv, "get", lambda key: (unreachable if key.endswith(":lock") else get)(key))
+    resp = _mfa(env, token, "totp", _totp(env, secret))
+    assert (resp.status_code, _error(resp)) == (503, "mfa_store_unavailable")  # a lock it cannot read
+    monkeypatch.setattr(kv, "get", get)
+    assert _mfa(env, token, "totp", _totp(env, secret)).status_code == 200
+
+
+def _at_hour_start(env) -> None:
+    """On to 1 s into the next hour by the app's clock, and so into a TOTP step: a failure window to itself.
+
+    Only public routes are called after it: an access token minted ahead of the real clock is refused.
+    """
+    _later(env, 3600 - env["clock"]() % 3600 + 1)
+
+
+def _lockouts(env) -> list[tuple]:
+    rows = _rows(env, "select subject, data from event_outbox where type = 'security.detected' order by seq")
+    return [(r["subject"], r["data"]) for r in rows if r["data"]["kind"] == "mfa_lockout"]
+
+
+def test_mfa_failures_per_identity_lock_mfa_and_raise_alarm(env):
+    kv = env["kv"]
+    person = _person(env)
+    sub = person["identity_id"]
+    codes = _recovery_codes(env, person["auth"])
+    secret = _with_totp(env, person)["secret"]
+    other = _person(env, OTHER_EMAIL)
+    theirs = _with_totp(env, other)["secret"]
+    factors = "select id, revoked_at, last_used_step, last_used_at from authenticators order by id"
+    _at_hour_start(env)
+
+    # Ten wrong codes in an hour, TOTP and recovery code alike, over four MFA tokens none of which ran out.
+    answers, tokens = [], []
+    for tries in (3, 3, 3, 1):
+        _next_step(env)
+        tokens.append(token := _mfa_token(env))
+        for n in range(tries):
+            method, code = ("totp", _wrong(_totp(env, secret))) if n % 2 == 0 else ("recovery_code", "AAAAA-AAAAA")
+            resp = _mfa(env, token, method, code)
+            answers.append((resp.status_code, _error(resp)))
+    assert answers == [(400, "invalid_mfa_code")] * 9 + [(429, "mfa_locked")]
+    assert resp.headers["retry-after"] == "900"
+    assert kv.get(f"mfa-identity:{sub}:lock") is not None  # kept under their AALAI ID, in authentication's KV
+    assert kv.get(f"mfa-identity:{other['identity_id']}:lock") is None
+
+    # The eleventh, with a right code, is refused before it is counted or compared: nothing is spent.
+    before = _rows(env, factors)
+    for token in (tokens[-1], tokens[0]):
+        for method, code in (("totp", _totp(env, secret)), ("recovery_code", codes[0])):
+            resp = _mfa(env, token, method, code)
+            assert (resp.status_code, _error(resp)) == (429, "mfa_locked"), method
+            assert 0 < int(resp.headers["retry-after"]) <= 900
+    assert (kv.get(_mfa_key(tokens[-1]) + ":attempts"), kv.get(_mfa_key(tokens[0]) + ":attempts")) == ("1", "3")
+    assert _rows(env, factors) == before
+    _next_step(env)
+    resp = _mfa(env, _mfa_token(env), "recovery_code", codes[0])  # a first factor still works; MFA does not
+    assert (resp.status_code, _error(resp)) == (429, "mfa_locked")
+    assert _mfa(env, _mfa_token(env, OTHER_EMAIL), "totp", _totp(env, theirs)).status_code == 200  # only theirs
+
+    # The alarm is raised once, naming nobody; every refusal is recorded.
+    assert _lockouts(env) == [(None, {"kind": "mfa_lockout", "severity": "high"})]
+    reasons = ["invalid_mfa_code"] * 9 + ["mfa_locked"] * 6
+    assert [a[5] for a in _audits(env, "auth.mfa.failed")] == reasons
+    assert [(r["identity_id"], r["reason"]) for r in _logins(env) if r["result"] == "failure"] == [
+        (sub, reason) for reason in reasons]
+
+
+def test_mfa_lock_does_not_rearm_after_expiry(env):
+    person = _person(env)
+    codes = _recovery_codes(env, person["auth"])
+    secret = _with_totp(env, person)["secret"]
+    _at_hour_start(env)
+
+    def fail(times: int) -> list[tuple]:
+        """``times`` wrong TOTP codes, over as many MFA tokens as that takes: the answers."""
+        answers = []
+        while len(answers) < times:
+            _next_step(env)
+            token = _mfa_token(env)
+            for _ in range(min(5, times - len(answers))):
+                resp = _mfa(env, token, "totp", _wrong(_totp(env, secret)))
+                answers.append((resp.status_code, _error(resp)))
+        return answers
+
+    assert fail(10) == [(400, "invalid_mfa_code")] * 9 + [(429, "mfa_locked")]
+    _later(env, 890)
+    resp = _mfa(env, _mfa_token(env), "recovery_code", codes[0])
+    assert (resp.status_code, _error(resp)) == (429, "mfa_locked")
+    assert 0 < int(resp.headers["retry-after"]) <= 10  # 15 minutes, and no more
+
+    # Once the lock is over the count starts again from zero: one more wrong code is only a wrong code.
+    _later(env, 10)
+    _next_step(env)
+    token = _mfa_token(env)
+    resp = _mfa(env, token, "totp", _wrong(_totp(env, secret)))
+    assert (resp.status_code, _error(resp)) == (400, "invalid_mfa_code")
+    assert _mfa(env, token, "recovery_code", codes[0]).status_code == 200  # the refused attempt spent nothing
+
+    # Ten from then lock it again; the alarm is not raised twice in one window.
+    assert fail(9) == [(400, "invalid_mfa_code")] * 8 + [(429, "mfa_locked")]
+    assert len(_lockouts(env)) == 1
 
 
 # Recovery codes
@@ -528,6 +644,68 @@ def test_factor_management_requires_mfa_once_a_second_factor_exists(env):
     by_passkey = _mfa_session(env, b, amr=("passkey", "mfa"))["auth"]
     _enroll(env, by_passkey)
     assert c.delete(f"/v1/auth/authenticators/{passkey_id}", headers=by_passkey).status_code == 204
+
+
+def _refreshed(env, session: dict) -> dict:
+    """``session`` carried on by its refresh token: an access token of now, and the session as old as it was."""
+    resp = env["client"].post("/v1/auth/token", json={"refresh_token": session["refresh_token"]})
+    assert resp.status_code == 200, resp.text
+    return {**session, "auth": _bearer(resp.json()["access_token"]), "refresh_token": resp.json()["refresh_token"]}
+
+
+def test_first_factor_setup_needs_a_fresh_session(env):
+    c = env["client"]
+    assert AuthSettings.model_fields["factor_setup_max_age_s"].default == 600
+    env["clock"].offset = -700  # then on 601 s: an access token minted then is good by the real clock
+    a, b = _person(env), _person(env, OTHER_EMAIL)
+    old_mfa = _mfa_session(env, a)
+    _later(env, 10)
+    recent_a, recent_b = env["sign_in"](a["identity_id"]), env["sign_in"](b["identity_id"])
+    _later(env, 591)
+    stale, stale_b, stale_mfa = (_refreshed(env, s)["auth"] for s in (a, b, old_mfa))  # sessions 601 s old
+    recent, recent_b = (_refreshed(env, s)["auth"] for s in (recent_a, recent_b))  # and 591 s old
+
+    # Removing a factor adds none: any session may, as before.
+    pending = _enroll(env, recent)
+    assert c.delete(f"/v1/auth/authenticators/{pending['authenticator_id']}", headers=stale).status_code == 204
+
+    # Without a second factor, adding one needs a session of the last 600 s; MFA in an old one is no better.
+    pending = _enroll(env, recent)
+    options = c.post("/v1/auth/passkeys/register/options", headers=recent)
+    assert options.status_code == 200, options.text
+    credential = SoftAuthenticator(RP_ID, ORIGIN).create(options.json())
+    factors = "select id, type, revoked_at, confirmed_at, last_used_step from authenticators order by id"
+    before = _rows(env, factors)
+    for auth in (stale, stale_mfa):
+        for method, path, body in (
+                ("POST", "/v1/auth/totp/enroll", None),
+                ("POST", "/v1/auth/totp/confirm", {"code": _totp(env, pending["secret"])}),
+                ("POST", "/v1/auth/recovery-codes", None),
+                ("POST", "/v1/auth/passkeys/register/options", None),
+                ("POST", "/v1/auth/passkeys/register/verify", {"credential": credential})):
+            resp = c.request(method, path, headers=auth, json=body)
+            assert (resp.status_code, _error(resp)) == (403, "reauthentication_required"), (method, path)
+    assert _rows(env, factors) == before
+
+    # A fresh session may, each of them; the refused requests used up no challenge.
+    assert c.post("/v1/auth/recovery-codes", headers=recent).status_code == 201
+    resp = c.post("/v1/auth/passkeys/register/options", headers=recent_b)
+    assert resp.status_code == 200, resp.text
+    theirs = SoftAuthenticator(RP_ID, ORIGIN).create(resp.json())
+    resp = c.post("/v1/auth/passkeys/register/verify", headers=stale_b, json={"credential": theirs})
+    assert (resp.status_code, _error(resp)) == (403, "reauthentication_required")
+    resp = c.post("/v1/auth/passkeys/register/verify", headers=recent_b, json={"credential": theirs})
+    assert resp.status_code == 201, resp.text
+    assert _confirm(env, recent, _totp(env, pending["secret"])).status_code == 200
+
+    # Once there is a second factor, the rule for it applies instead, whatever the session's age.
+    resp = c.post("/v1/auth/passkeys/register/verify", headers=stale, json={"credential": credential})
+    assert (resp.status_code, _error(resp)) == (403, "mfa_required")
+    resp = c.post("/v1/auth/passkeys/register/verify", headers=stale_mfa, json={"credential": credential})
+    assert resp.status_code == 201, resp.text
+    assert c.post("/v1/auth/totp/enroll", headers=stale_mfa).status_code == 201
+    resp = c.post("/v1/auth/totp/enroll", headers=stale_b)
+    assert (resp.status_code, _error(resp)) == (403, "mfa_required")
 
 
 def test_deleting_totp_turns_off_the_mfa_step(env):

@@ -21,7 +21,7 @@ from aalai_common.errors import Forbidden, NotFound, ValidationFailed
 from aalai_common.ids import is_valid_id
 from aalai_common.uow import unit_of_work
 
-from .factors import guard_factor_change
+from .factors import guard_factor_change, guard_factor_setup
 from .identity_client import DeviceInfo, Text
 from .logins import direct_user, signed_in
 from .mfa import recovery_codes_left
@@ -53,7 +53,7 @@ class LoginBody(BaseModel):
 def registration_options(request: Request, ctx: RequestContext = Depends(direct_user)):
     state = request.app.state
     with state.db.transaction() as conn:
-        guard_factor_change(conn, ctx.principal)
+        guard_factor_setup(conn, ctx.principal, now=utc(state.clock), max_age_s=state.settings.factor_setup_max_age_s)
         options = state.passkeys.registration_options(conn, ctx.principal.sub)
     return JSONResponse(options, headers=NO_STORE)
 
@@ -63,12 +63,13 @@ def register_passkey(body: RegisterBody, request: Request, ctx: RequestContext =
     if body.name is not None and "\x00" in body.name:  # refused before the challenge is used up
         raise ValidationFailed("invalid_input", "The request contains values that cannot be stored")
     state = request.app.state
+    now = utc(state.clock)
     try:
         with unit_of_work(state.db, ctx) as uow:
-            guard_factor_change(uow.conn, ctx.principal)  # before the challenge is used up
+            # before the challenge is used up
+            guard_factor_setup(uow.conn, ctx.principal, now=now, max_age_s=state.settings.factor_setup_max_age_s)
             authenticator_id = state.passkeys.register(uow, ctx.principal.sub, body.credential,
-                                                       name=(body.name or "").strip() or DEFAULT_NAME,
-                                                       now=utc(state.clock))
+                                                       name=(body.name or "").strip() or DEFAULT_NAME, now=now)
             uow.audit("auth.passkey.registered", resource_type="authenticator", resource_id=authenticator_id)
     except PasskeyInvalid as refused:
         log.info("passkey registration refused (%s)", refused.reason)

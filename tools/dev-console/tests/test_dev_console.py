@@ -121,7 +121,8 @@ def test_mfa_tab_enrols_totp_and_sign_in_answers_the_mfa_step():
     sign_in = page[page.index('<section data-title="Sign in">'):]
     assert 'id="mfa-verify-form"' in sign_in[:sign_in.index("</section>")]
     for used in ("/v1/auth/totp/enroll", "/v1/auth/totp/confirm", "/v1/auth/recovery-codes", "/v1/auth/mfa/verify",
-                 '"mfa_required"', "mfaToken"):
+                 '"mfa_required"', "mfaToken", '"reauthentication_required"',
+                 "sign in again to add a first factor"):
         assert used in script, used
 
 
