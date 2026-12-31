@@ -137,6 +137,11 @@ const CALLS = {
     if (f.preferred_language.trim()) body.preferred_language = f.preferred_language.trim();
     return mine("PATCH", `/v1/users/me/dependents/${segment(f.link_id)}`, body);
   },
+  inviteDelegate: () => mine("POST", "/v1/users/me/delegations", {}),
+  // The code goes in the body: paths are logged on their way.
+  acceptDelegation: (f) => mine("POST", "/v1/users/me/delegations:accept", { invite_code: f.invite_code.trim() }),
+  myDelegations: () => mine("GET", "/v1/users/me/delegations"),
+  endDelegation: (f) => mine("DELETE", `/v1/users/me/delegations/${segment(f.id)}`),
   recordSection: (f) => ({
     target: "user-profile", method: "PUT", path: "/internal/v1/vault-sections",
     body: { identity_id: f.identity_id.trim(), section: f.section, version: Number(f.version) },

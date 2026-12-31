@@ -184,6 +184,15 @@ async function checkSignedIn(tally, tokens) {
     (name) => single(tally, name, signedCall(accessToken, "PATCH", "/v1/users/me/preferences",
                                              { notification_opt_outs: ["marketing"] }), 200,
                      (body) => body.preferences.notification_opt_outs.includes("marketing")));
+  // The code is for the person the adult chooses: this run never reads it, so it is shown nowhere.
+  await needsSession("Invite a family delegate, then cancel the invite", (name) => check(tally, name, async (send) => {
+    const invited = await send(signedCall(accessToken, "POST", "/v1/users/me/delegations", {}));
+    if (invited.status !== 201 || !invited.body.invite_id) return { passed: false };
+    const invite = `/v1/users/me/delegations/${encodeURIComponent(invited.body.invite_id)}`;
+    const cancelled = await send(signedCall(accessToken, "DELETE", invite));
+    const passed = cancelled.status === 204;
+    return { passed, note: passed ? "invite made and cancelled, its code not shown" : "" };
+  }));
   // The token must work just before signing out, or a refusal afterwards would prove nothing.
   await needsSession("Sign out: the old token is then refused", (name) => check(tally, name, async (send) => {
     const before = await send(get("/v1/identity/me"));

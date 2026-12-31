@@ -128,6 +128,22 @@ def test_whats_built_checks_the_user_profile():
         assert signed_in.index(f'needsSession("{name}"') < sign_out, name
 
 
+def test_whats_built_checks_a_delegation_invite():
+    script = (STATIC / "status.js").read_text(encoding="utf-8")
+    signed_in = script[script.index("async function checkSignedIn"):script.index("async function runChecks")]
+    start = signed_in.index('needsSession("Invite a family delegate, then cancel the invite"')
+    assert start < signed_in.index('needsSession("Sign out')  # while the token still works
+    invite = signed_in[start:signed_in.index("await needsSession(", start)]
+    assert 'signedCall(accessToken, "POST", "/v1/users/me/delegations", {})' in invite
+    assert "`/v1/users/me/delegations/${encodeURIComponent(invited.body.invite_id)}`" in invite
+    assert 'signedCall(accessToken, "DELETE", invite)' in invite
+    assert "invited.status !== 201" in invite and "cancelled.status === 204" in invite
+    assert "invite_code" not in script  # the run never reads the code, so it can show it nowhere
+    page = (STATIC / "index.html").read_text(encoding="utf-8")
+    try_list = page[page.index("<h2>Try these yourself</h2>"):]
+    assert "<li>Dependents and family delegates: the Dependents tab.</li>" in try_list[:try_list.index("</ul>")]
+
+
 def test_checks_stay_out_of_the_history_panel():
     """The run's replies hold tokens and recovery codes: ``quiet`` calls are neither shown nor remembered."""
     app = (STATIC / "app.js").read_text(encoding="utf-8")
@@ -211,3 +227,51 @@ def test_services_tab_shows_a_service_not_built_yet_with_its_plan():
     health = (STATIC / "app.js").read_text(encoding="utf-8")
     health = health[health.index("async function checkHealth"):health.index("const tabs = ")]
     assert "innerHTML" not in health  # the plan is FEATURES.md text: shown as text
+
+
+# The same page, with a console that answers as the services do: the run signs a new test person in, then invites a
+# family delegate and cancels the invite. Every call the run sends is recorded, and the invite's code must show nowhere.
+SECRET_CODE = "Delegation-Code-Never-Shown-0123456789abcd"
+INVITE_ID = "dli_01JQZXV9W4B6K8M2N5P7R3T0YC"
+DELEGATION_RUN = PAGE[:PAGE.index("const refused")] + r"""
+const sent = [];
+const replies = {
+  "POST /v1/auth/otp/send": [202, { otp_id: "otp_1" }],
+  "POST /v1/auth/dev/inbox": [200, { codes: [{ code: "123456" }] }],
+  "POST /v1/auth/otp/verify": [200, { status: "registration_required", registration_token: "registration" }],
+  "POST /v1/users/register": [201, { access_token: "access.token.signed", refresh_token: "refresh",
+                                      session_id: "ses_1", aalai_id: "usr_1" }],
+  "POST /v1/users/me/delegations": [201, { invite_id: "INVITE_ID", invite_code: "SECRET_CODE",
+                                           expires_at: "2027-01-04T00:00:00+00:00" }],
+  "DELETE /v1/users/me/delegations/INVITE_ID": [204, ""],
+};
+const fetch = async (url, options) => {
+  if (url !== "/api/call") return { ok: true, status: 200, json: async () => answers[url] };
+  const call = JSON.parse(options.body);
+  sent.push(call);
+  const [status, body] = replies[`${call.method} ${call.path}`] || [200, {}];
+  return { ok: true, status: 200, json: async () => ({ status, body, elapsed_ms: 1 }) };
+};
+""".replace("INVITE_ID", INVITE_ID).replace("SECRET_CODE", SECRET_CODE) + PAGE[
+    PAGE.index("const ids = {};"):PAGE.index("// Pressed at once")] + r"""
+vm.runInContext("runChecks()", context).then(() => console.log(JSON.stringify({
+  rows: ids["check-results"].children.slice(1).map((row) => [row.className, ...row.children.map((c) => c.textContent)]),
+  shown: Object.fromEntries(Object.entries(ids).map(([id, node]) => [id, node.textContent])),
+  sent,
+})));
+"""
+
+
+@pytest.mark.skipif(shutil.which("node") is None, reason="Node runs the page's scripts")
+def test_a_run_invites_a_family_delegate_and_cancels_without_showing_the_code():
+    done = subprocess.run(["node", "-e", DELEGATION_RUN, str(STATIC)], capture_output=True, text=True, timeout=30,
+                          check=True)
+    page = json.loads(done.stdout)
+    rows = {row[2]: row for row in page["rows"]}
+    state, _, _, status, _, _ = rows["Invite a family delegate, then cancel the invite"]
+    assert (state, status) == ("pass", "204"), rows
+    invite, cancel = [call for call in page["sent"] if call["path"].startswith("/v1/users/me/delegations")]
+    assert (invite["method"], invite["body"], invite["bearer"]) == ("POST", {}, "access.token.signed")
+    assert (cancel["method"], cancel["path"], cancel["body"]) == ("DELETE", f"/v1/users/me/delegations/{INVITE_ID}",
+                                                                  None)
+    assert SECRET_CODE not in done.stdout  # in no row, note or element of the page, and in no call sent after it

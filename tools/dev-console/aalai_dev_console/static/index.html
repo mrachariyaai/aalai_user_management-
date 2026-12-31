@@ -40,6 +40,7 @@
             <li>Approving a QR login as the phone: the QR login tab.</li>
             <li>Account recovery: the Recovery tab.</li>
             <li>The OIDC code flow and client credentials: the OIDC tab.</li>
+            <li>Dependents and family delegates: the Dependents tab.</li>
           </ul>
         </div>
         <div class="panel">
@@ -583,6 +584,38 @@
           <label>Display name <input name="display_name"></label>
           <label>Preferred language <input name="preferred_language" placeholder="ta-IN"></label>
           <button>Save</button>
+        </form>
+        <p class="hint">Family delegates: an adult chooses someone to act for them, by a one-time code. The adult
+          invites and gives the code to that person, who accepts it signed in as themselves: sign in as each of them in
+          turn, on the Sign in tab. Either of them can end the link at any time. A delegation grants nothing yet:
+          authorization will decide what a delegate may do.</p>
+        <form method="post" autocomplete="off" data-call="inviteDelegate">
+          <h2>Family delegates: 1. Invite one</h2>
+          <p class="hint">POST /v1/users/me/delegations. The code is in the answer, shown this once and stored only as
+            a hash: give it to the person you choose. It works once, within 72 hours. A person may have up to 10
+            family delegates and 10 open invites.</p>
+          <button>Invite</button>
+        </form>
+        <form method="post" autocomplete="off" data-call="acceptDelegation">
+          <h2>2. Accept an invite, as the delegate</h2>
+          <p class="hint">POST /v1/users/me/delegations:accept, with the code in the body, never in the path. An
+            unknown, used, cancelled or expired code is 404 invite_not_found. Your own invite is 409
+            cannot_delegate_to_self; a refusal leaves the invite usable.</p>
+          <label>Invite code <input name="invite_code" required></label>
+          <button>Accept</button>
+        </form>
+        <form method="post" autocomplete="off" data-call="myDelegations">
+          <h2>My family delegates</h2>
+          <p class="hint">GET /v1/users/me/delegations: your delegates, the people you are a delegate of, and your open
+            invites, never their codes.</p>
+          <button>Get</button>
+        </form>
+        <form method="post" autocomplete="off" data-call="endDelegation">
+          <h2>End a delegation, or cancel an invite</h2>
+          <p class="hint">DELETE /v1/users/me/delegations/{id}. A link's dep_ ID ends it, from either side: revoked by
+            the adult, resigned by the delegate. An open invite's dli_ ID cancels it.</p>
+          <label>Link or invite ID <input name="id" required placeholder="dep_... or dli_..."></label>
+          <button>End or cancel</button>
         </form>
       </section>
 

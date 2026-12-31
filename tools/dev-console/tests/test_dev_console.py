@@ -150,7 +150,7 @@ def test_dependents_tab_adds_and_lists_minors():
     page, script = (static / "index.html").read_text(), (static / "app.js").read_text()
     section = page[page.index('<section data-title="Dependents" data-needs-sign-in>'):]
     section = section[:section.index("</section>")]
-    assert set(re.findall(r'data-call="([A-Za-z]+)"', section)) == {"addDependent", "myDependents", "editDependent"}
+    assert {"addDependent", "myDependents", "editDependent"} <= set(re.findall(r'data-call="([A-Za-z]+)"', section))
     assert "verified mobile" in section  # the guardian check of Phase 1
     for route in ("POST /v1/users/me/dependents", "GET /v1/users/me/dependents",
                   "PATCH /v1/users/me/dependents/{link_id}"):
@@ -170,6 +170,33 @@ def test_dependents_tab_adds_and_lists_minors():
     edit = edit[:edit.index("\n  },")]
     assert 'mine("PATCH", `/v1/users/me/dependents/${segment(f.link_id)}`, body)' in edit
     assert "null" not in edit  # a dependent's name cannot be cleared
+
+
+def test_dependents_tab_invites_and_accepts_family_delegates():
+    static = REPO_ROOT / "tools" / "dev-console" / "aalai_dev_console" / "static"
+    page, script = (static / "index.html").read_text(), (static / "app.js").read_text()
+    section = page[page.index('<section data-title="Dependents" data-needs-sign-in>'):]
+    section = section[:section.index("</section>")]
+    assert set(re.findall(r'data-call="([A-Za-z]+)"', section)) == {
+        "addDependent", "myDependents", "editDependent",
+        "inviteDelegate", "acceptDelegation", "myDelegations", "endDelegation"}
+    assert section.index("Family delegates") < section.index('data-call="inviteDelegate"')
+    for route in ("POST /v1/users/me/delegations", "POST /v1/users/me/delegations:accept",
+                  "GET /v1/users/me/delegations", "DELETE /v1/users/me/delegations/{id}"):
+        assert route in section, route
+    for said in ("shown this once", "72 hours", "invite_not_found", "dep_", "dli_"):
+        assert said in section, said
+    for name in ("invite_code", "id"):
+        assert f'name="{name}"' in section, name
+    assert 'inviteDelegate: () => mine("POST", "/v1/users/me/delegations", {})' in script
+    # The code travels in the body only: a path is logged on its way.
+    assert ('acceptDelegation: (f) => mine("POST", "/v1/users/me/delegations:accept",'
+            ' { invite_code: f.invite_code.trim() })') in script
+    assert 'myDelegations: () => mine("GET", "/v1/users/me/delegations")' in script
+    assert 'endDelegation: (f) => mine("DELETE", `/v1/users/me/delegations/${segment(f.id)}`)' in script
+    calls = script[script.index("const CALLS = {"):script.index("function show(")]
+    templates = re.findall(r"`[^`]*`", calls)  # left to right, so each match is one template literal
+    assert templates and not any("invite_code" in template for template in templates)  # no path holds a code
 
 
 def test_vault_sections_tab_records_as_data_vault():
