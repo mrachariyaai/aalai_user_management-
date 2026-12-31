@@ -5,6 +5,18 @@ All notable changes to the AALAI platform. The format follows
 [Semantic Versioning](https://semver.org/spec/v2.0.0.html). [FEATURES.md](FEATURES.md)
 lists what each component does and its current version.
 
+## [0.3.0-alpha.3] - 2026-12-31
+
+Plan 4a, Task 3: vault-section metadata for data-vault.
+
+### Added
+- **aalai-user-profile 0.3.0:** `PUT /internal/v1/vault-sections` records which vault section changed and its version. Only data-vault may call it.
+  - Sections are a closed list: basic, lifestyle, shopping, location and family.
+  - data-vault supplies the version, so a retry is harmless. The same version again changes nothing; an older one is 409 `stale_version`.
+  - A change emits `vault.section_updated` with the identity, the section and the version, never a value. It is audited.
+  - `GET /v1/users/me` and the edit replies list the sections with their versions.
+- **aalai-dev-console 0.15.0:** a "Vault sections" tab records a section acting as data-vault.
+
 ## [0.3.0-alpha.2] - 2026-12-31
 
 Plan 4a, Task 2: editing account data and communication preferences.
@@ -307,6 +319,7 @@ This is the Plan 1 foundation: the service framework, the API gateway, and the e
   - internal APIs are blocked, and headers that clients could spoof are stripped.
 - Tooling: a local runner (`scripts/dev.sh`), cross-service end-to-end tests and CI.
 
+[0.3.0-alpha.3]: https://github.com/mrachariyaai/aalai_user_management-/compare/v0.3.0-alpha.2...v0.3.0-alpha.3
 [0.3.0-alpha.2]: https://github.com/mrachariyaai/aalai_user_management-/compare/v0.3.0-alpha.1...v0.3.0-alpha.2
 [0.3.0-alpha.1]: https://github.com/mrachariyaai/aalai_user_management-/compare/v0.2.0...v0.3.0-alpha.1
 [0.2.0]: https://github.com/mrachariyaai/aalai_user_management-/compare/v0.2.0-alpha.15...v0.2.0

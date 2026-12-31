@@ -1,6 +1,6 @@
 # AALAI Platform: Feature List
 
-Platform version: **0.3.0-alpha.2** (history in [CHANGELOG.md](CHANGELOG.md))
+Platform version: **0.3.0-alpha.3** (history in [CHANGELOG.md](CHANGELOG.md))
 
 ## Versioning
 
@@ -23,10 +23,10 @@ Platform version: **0.3.0-alpha.2** (history in [CHANGELOG.md](CHANGELOG.md))
 | `aalai-gateway` | API gateway (the only public entry point) | 0.2.0 | Active | 0.1.0 |
 | `aalai-identity` | PF-01 Identity | 0.7.0 | Core done (Plan 2) | 0.2.0-alpha.1 |
 | `aalai-authentication` | PF-02 Authentication | 0.8.0 | Core done (Plan 2) | 0.2.0-alpha.7 |
-| `aalai-user-profile` | PF-03 User Profile | 0.2.0 | In progress (Plan 4a) | 0.3.0-alpha.1 |
+| `aalai-user-profile` | PF-03 User Profile | 0.3.0 | In progress (Plan 4a) | 0.3.0-alpha.1 |
 | `aalai-events` | PF-11 Events | 0.1.0 | Core done | 0.1.0 |
 | `aalai-audit` | PF-12 Audit | 0.2.0 | Core done | 0.1.0 |
-| `aalai-dev-console` | Dev console (testing UI, dev only) | 0.14.0 | Active, grows each task | 0.2.0-alpha.4 |
+| `aalai-dev-console` | Dev console (testing UI, dev only) | 0.15.0 | Active, grows each task | 0.2.0-alpha.4 |
 
 Planned components:
 
@@ -135,6 +135,7 @@ The tag in brackets is the version that added the feature: `[component version �
 - `[0.12.0 · 0.2.0]` The Services tab names services that are not built yet ("not built yet (Plan N)") instead of showing them down; "My account" removes identifiers through `/v1/auth/identifiers/{id}`.
 - `[0.13.0 · 0.3.0-alpha.1]` A "User profile" tab reads your account through the gateway.
 - `[0.14.0 · 0.3.0-alpha.2]` The "User profile" tab edits your account and preferences, and the raw request form can send PATCH. "What's built" checks your account and a preferences edit.
+- `[0.15.0 · 0.3.0-alpha.3]` A "Vault sections" tab records a section version, acting as data-vault.
 
 ### PF-02 Authentication (`aalai-authentication`)
 
@@ -197,6 +198,7 @@ The tag in brackets is the version that added the feature: `[component version �
   - Names are checked against spoofing characters but keep the joiners Indic names need; languages are BCP 47 tags; quiet hours need a real time zone.
   - Security notices are always delivered and cannot be opted out of.
   - Simultaneous edits of different fields both survive; an edit that changes nothing sends no `profile.updated`.
+- `[0.3.0 · 0.3.0-alpha.3]` Vault-section metadata: data-vault records which section (basic, lifestyle, shopping, location, family) changed and its version (`PUT /internal/v1/vault-sections`). Retries are harmless, an older version is refused, and `vault.section_updated` carries metadata only. `GET /v1/users/me` lists the sections.
 
 ### PF-11 Events (`aalai-events`)
 
