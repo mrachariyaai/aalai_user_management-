@@ -1,4 +1,4 @@
-"""DIDs: the platform's own signing DID, identity did:web forms and published encryption keys."""
+"""DIDs: the platform's own signing DID, identity did:web and did:key forms, and public keys."""
 from __future__ import annotations
 
 import base64
@@ -17,6 +17,8 @@ DID_CONTEXT = "https://www.w3.org/ns/did/v1"
 JWS_CONTEXT = "https://w3id.org/security/suites/jws-2020/v1"
 COORDINATE_BYTES = 32
 MAX_TOKEN_LENGTH = 8192  # far above anything the platform signs
+BASE58_ALPHABET = "123456789ABCDEFGHJKLMNPQRSTUVWXYZabcdefghijkmnopqrstuvwxyz"
+P256_MULTICODEC = b"\x80\x24"  # p256-pub (0x1200) as a varint
 
 
 def platform_did_for(id_domain: str) -> str:
@@ -96,3 +98,21 @@ def public_p256_jwk(jwk) -> dict:
     except ValueError:
         raise ValidationFailed("invalid_key", "A public P-256 JWK is required") from None
     return {k: jwk[k] for k in ("kty", "crv", "x", "y")}
+
+
+def _base58btc(data: bytes) -> str:
+    """Base58 (Bitcoin alphabet) of ``data``, which must not start with a zero byte."""
+    n, out = int.from_bytes(data, "big"), ""
+    while n:
+        n, digit = divmod(n, 58)
+        out = BASE58_ALPHABET[digit] + out
+    return out
+
+
+def did_key_from_jwk(jwk) -> str:
+    """The did:key of a public P-256 JWK: multibase base58btc of the multicodec compressed point."""
+    jwk = public_p256_jwk(jwk)
+    point = ec.EllipticCurvePublicNumbers(
+        _coordinate(jwk["x"]), _coordinate(jwk["y"]), ec.SECP256R1()).public_key().public_bytes(
+        serialization.Encoding.X962, serialization.PublicFormat.CompressedPoint)
+    return "did:key:z" + _base58btc(P256_MULTICODEC + point)

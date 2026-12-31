@@ -99,6 +99,16 @@
         </form>
       </section>
 
+      <section data-title="Applications &amp; agents">
+        <form method="post" autocomplete="off" data-call="getClient">
+          <h2>Look up a client</h2>
+          <p class="hint">GET /internal/v1/clients/{client_id} (identity). Allowed only as
+            authentication.</p>
+          <label>Application or agent ID <input name="id" required></label>
+          <button>Get</button>
+        </form>
+      </section>
+
       <section data-title="DIDs &amp; pseudonyms">
         <form method="post" autocomplete="off" data-call="platformDid">
           <h2>Platform DID document</h2>
@@ -154,6 +164,9 @@
             <li><code>DELETE /v1/identity/me/devices/{device_id}</code></li>
             <li><code>GET /v1/identity/me/credentials</code> (verified-contact credentials)</li>
             <li><code>GET /v1/identity/me/card</code> (Digital Identity Card)</li>
+            <li><code>POST /v1/applications</code> (register an application)</li>
+            <li><code>GET /v1/applications</code> (your applications)</li>
+            <li><code>POST /v1/agents</code> (register an agent)</li>
           </ul>
           <button type="button">Sign in</button>
         </fieldset>

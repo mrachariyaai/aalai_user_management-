@@ -56,6 +56,7 @@ const CALLS = {
     target: "identity", method: "POST", path: "/internal/v1/external-links:resolve",
     body: { system: f.system, external_id: f.external_id },
   }),
+  getClient: (f) => ({ target: "identity", method: "GET", path: `/internal/v1/clients/${segment(f.id)}` }),
   platformDid: () => ({ target: "gateway", method: "GET", path: "/.well-known/did.json" }),
   identityDid: (f) => {
     const id = f.id.trim();

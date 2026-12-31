@@ -1,4 +1,4 @@
-"""Internal API: identities, their verified identifiers, devices, external links and pseudonyms.
+"""Internal API: identities, their verified identifiers, devices, external links, pseudonyms and clients.
 
 Callable only by AALAI services. An external id names a person in another system: it is personal
 data and never reaches errors, logs, events or audit records.
@@ -16,6 +16,7 @@ from aalai_common.context import RequestContext
 from aalai_common.errors import Conflict, Forbidden, NotFound, ValidationFailed
 from aalai_common.uow import unit_of_work
 
+from .clients import find_client
 from .devices import add_device, touch_device
 from .identifiers import normalize
 from .repo import (add_external_link, create_identity, get_identity, linked_identity, pseudonym,
@@ -173,6 +174,16 @@ def get(identity_id: str, request: Request, ctx: RequestContext = access(AccessC
     if row is None:
         raise NotFound()
     return {k: row[k] for k in ("id", "kind", "did", "status")}
+
+
+@router.get("/internal/v1/clients/{client_id}")
+def get_client(client_id: str, request: Request,
+               ctx: RequestContext = access(AccessClass.INTERNAL, services=("authentication",))):
+    with request.app.state.db.transaction() as conn:
+        client = find_client(conn, client_id)
+    if client is None:
+        raise NotFound()
+    return client
 
 
 @router.post("/internal/v1/pseudonyms:compute")

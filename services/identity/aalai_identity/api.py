@@ -1,11 +1,12 @@
-"""Public DID documents, a person's own identity, and checking credentials and cards."""
+"""Public DID documents, a person's own identity, applications and agents, and checking credentials
+and cards."""
 from __future__ import annotations
 
 from datetime import datetime, timezone
-from typing import Any
+from typing import Any, Literal
 
 from fastapi import APIRouter, Request
-from pydantic import BaseModel
+from pydantic import BaseModel, Field
 from sqlalchemy.engine import RowMapping
 
 from aalai_common.access import AccessClass, access
@@ -14,9 +15,11 @@ from aalai_common.errors import AalaiError, NotFound
 from aalai_common.uow import unit_of_work
 
 from .card import issue_card, verify_card
+from .clients import owned_application, owned_applications, register_agent, register_application
 from .devices import active_devices, revoke_device
 from .did import DID_CONTEXT, identity_did, public_p256_jwk, verification_method
 from .identifiers import remove_credential
+from .internal_api import Text
 from .repo import get_identity, get_identity_by_did, pseudonym, set_encryption_key
 from .vc import TokenRejected, issue_vc, iso_utc, verify_vc
 
@@ -36,6 +39,20 @@ class CredentialBody(BaseModel):
 
 class CardBody(BaseModel):
     payload: str
+
+
+class ApplicationBody(BaseModel):
+    name: Text = Field(min_length=1, max_length=100)
+    client_type: Literal["public", "confidential"]
+    redirect_uris: list[str]  # checked by register_application, so a bad one answers invalid_redirect_uri
+    jwk: Any = None
+
+
+class AgentBody(BaseModel):
+    name: Text = Field(min_length=1, max_length=100)
+    description: Text = Field(max_length=500)
+    signing_jwk: Any
+    encryption_jwk: Any
 
 
 def _now(request: Request) -> datetime:
@@ -172,3 +189,50 @@ def verify_card_payload(body: CardBody, request: Request, ctx: RequestContext = 
         return {"valid": False, "reason": "invalid" if e.reason == "not_yet_valid" else e.reason}
     return {"valid": True, "aalai_id": row["id"], "did": row["did"], "kind": row["kind"],
             "verified": payload["verified"], "expires_at": iso_utc(payload["exp"])}
+
+
+def _registered(uow, kind: str, identity_id: str) -> None:
+    """The event and audit record of a new application or agent, in its owner's name."""
+    owner_id = uow.ctx.principal.sub
+    if get_identity(uow.conn, owner_id) is None:
+        raise NotFound()  # rolls the registration back
+    uow.emit("identity.created", {"identity_id": identity_id, "kind": kind})
+    uow.audit(f"identity.{kind}.registered", resource_type=kind, resource_id=identity_id,
+              subject_pseudonym=pseudonym(uow.conn, owner_id))
+
+
+@router.post("/v1/applications", status_code=201)
+def create_application(body: ApplicationBody, request: Request,
+                       ctx: RequestContext = access(AccessClass.SELF)):
+    with unit_of_work(request.app.state.db, ctx) as uow:
+        client_id, did = register_application(
+            uow.conn, ctx.principal.sub, request.app.state.settings.id_domain, name=body.name,
+            client_type=body.client_type, redirect_uris=body.redirect_uris, jwk=body.jwk)
+        _registered(uow, "application", client_id)
+    return {"client_id": client_id, "did": did, "trust_level": "unverified"}
+
+
+@router.get("/v1/applications")
+def my_applications(request: Request, ctx: RequestContext = access(AccessClass.SELF)):
+    with request.app.state.db.transaction() as conn:
+        return owned_applications(conn, ctx.principal.sub)
+
+
+@router.get("/v1/applications/{client_id}")
+def my_application(client_id: str, request: Request, ctx: RequestContext = access(AccessClass.SELF)):
+    with request.app.state.db.transaction() as conn:
+        application = owned_application(conn, ctx.principal.sub, client_id)
+    if application is None:
+        raise NotFound()
+    return application
+
+
+@router.post("/v1/agents", status_code=201)
+def create_agent(body: AgentBody, request: Request, ctx: RequestContext = access(AccessClass.SELF)):
+    with unit_of_work(request.app.state.db, ctx) as uow:
+        agent_id, did = register_agent(
+            uow.conn, ctx.principal.sub, request.app.state.settings.id_domain, name=body.name,
+            description=body.description, signing_jwk=body.signing_jwk,
+            encryption_jwk=body.encryption_jwk)
+        _registered(uow, "agent", agent_id)
+    return {"agent_id": agent_id, "did": did, "permissions": []}
