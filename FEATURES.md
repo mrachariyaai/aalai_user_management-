@@ -22,6 +22,7 @@ Platform version: **0.2.0-alpha.6** (history in [CHANGELOG.md](CHANGELOG.md))
 | `aalai-common` | Service framework (shared library) | 0.2.1 | Active | 0.1.0 |
 | `aalai-gateway` | API gateway (the only public entry point) | 0.2.0 | Active | 0.1.0 |
 | `aalai-identity` | PF-01 Identity | 0.5.0 | In progress (Plan 2) | 0.2.0-alpha.1 |
+| `aalai-authentication` | PF-02 Authentication | 0.1.0 | In progress (Plan 2) | 0.2.0-alpha.7 |
 | `aalai-events` | PF-11 Events | 0.1.0 | Core done | 0.1.0 |
 | `aalai-audit` | PF-12 Audit | 0.2.0 | Core done | 0.1.0 |
 | `aalai-dev-console` | Dev console (testing UI, dev only) | 0.3.0 | Active, grows each task | 0.2.0-alpha.4 |
@@ -30,7 +31,6 @@ Planned components:
 
 | Component | Feature | Plan |
 | --- | --- | --- |
-| authentication | PF-02 Authentication | Plan 2 (Tasks 7–13) |
 | user-profile | PF-03 User Profile | Plan 4 |
 | business-profile | PF-04 Business Profile | Plan 4 |
 | tenancy | PF-05 Tenancy | later Phase 1 plan |
