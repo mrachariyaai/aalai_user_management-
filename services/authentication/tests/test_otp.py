@@ -7,6 +7,7 @@ import threading
 import time
 
 import jwt
+import pyotp
 import pytest
 from fastapi.testclient import TestClient
 from sqlalchemy import text
@@ -67,10 +68,10 @@ def _person(env, destination: str) -> str:
     return env["identity"].create_identity("user", {"type": _channel(destination), "value": destination})["id"]
 
 
-def _send(env, destination, *, purpose="signin", ip=None, client=None):
+def _send(env, destination, *, purpose="signin", ip=None, client=None, **body):
     return (client or env["client"]).post(
         "/v1/auth/otp/send", headers={"X-Forwarded-For": ip} if ip else {},
-        json={"channel": _channel(destination), "destination": destination, "purpose": purpose})
+        json={"channel": _channel(destination), "destination": destination, "purpose": purpose, **body})
 
 
 def _inbox(env, destination, client=None) -> list[dict]:
@@ -121,6 +122,22 @@ def _contains_code(haystack: str, code: str) -> bool:
     return re.search(rf"(?<![0-9]){code}(?![0-9])", haystack) is not None
 
 
+def _with_totp(env, session: dict) -> None:
+    """Turn TOTP on for the person of ``session``: then they hold a second factor."""
+    enrolled = env["client"].post("/v1/auth/totp/enroll", headers=session["auth"])
+    assert enrolled.status_code == 201, enrolled.text
+    code = pyotp.TOTP(enrolled.json()["secret"]).at(env["clock"]())
+    confirmed = env["client"].post("/v1/auth/totp/confirm", headers=session["auth"], json={"code": code})
+    assert confirmed.status_code == 200, confirmed.text
+
+
+def _mfa_token(env, destination) -> str:
+    """The MFA token a sign-in with a code gives someone with TOTP on."""
+    resp = _verify(env, *_otp(env, destination))
+    assert resp.status_code == 200 and resp.json()["status"] == "mfa_required", resp.text
+    return resp.json()["mfa_token"]
+
+
 # Sending
 
 
@@ -136,11 +153,14 @@ def test_send_is_identical_for_known_and_unknown_destinations(env):
     identity = env["identity"]
     _person(env, MOBILES[0])
     _person(env, "known@example.com")
+    _with_totp(env, env["sign_in"](_person(env, "totp@example.com")))
+    mfa_token = _mfa_token(env, "totp@example.com")  # a code for recovery is sent only with one
     identity.down = True  # sending never asks identity, so it cannot answer differently
     pairs = [(MOBILES[0], "+91 91234 56789"), ("known@example.com", "unknown@example.com")]
     for purpose in ("signin", "add_identifier", "recovery"):
+        bound = {"mfa_token": mfa_token} if purpose == "recovery" else {}
         for known, unknown in pairs:
-            a, b = _send(env, known, purpose=purpose), _send(env, unknown, purpose=purpose)
+            a, b = _send(env, known, purpose=purpose, **bound), _send(env, unknown, purpose=purpose, **bound)
             assert a.status_code == 202, a.text
             assert _seen(a) == _seen(b)
             assert a.json()["expires_in"] == 300 and a.json()["resend_after"] == 30
@@ -148,7 +168,7 @@ def test_send_is_identical_for_known_and_unknown_destinations(env):
     identity.down = False
     for known, unknown in pairs:
         assert len(_inbox(env, known)) == len(_inbox(env, unknown)) == 3
-    sent = _audits(env, "auth.otp.sent")
+    sent = _audits(env, "auth.otp.sent")[1:]  # after the code for the MFA token's sign-in
     assert len(sent) == 12
     assert {(a[0], a[1], a[2], a[4]) for a in sent} == {(None, "anonymous", "otp", "success")}
     assert all(is_valid_id(a[3], "otp") for a in sent)
@@ -591,6 +611,63 @@ def test_add_identifier_requires_otp_for_that_destination(env):
         resp = add(*pending, auth=auth)
         assert (resp.status_code, _code(resp)) == (403, "user_required")
     assert add(*pending).status_code == 201  # refusing the others did not spend the OTP
+
+
+def _refreshed(env, session: dict) -> dict:
+    """``session`` carried on by its refresh token: an access token of now, and the session as old as it was."""
+    resp = env["client"].post("/v1/auth/token", json={"refresh_token": session["refresh_token"]})
+    assert resp.status_code == 200, resp.text
+    return {**session, "auth": _bearer(resp.json()["access_token"])}
+
+
+def _add(env, otp, session):
+    return env["client"].post("/v1/auth/identifiers", json={"otp_id": otp[0], "code": otp[1]},
+                              headers=session["auth"])
+
+
+def test_adding_an_identifier_needs_a_fresh_non_qr_session(env):
+    """Every verified identifier signs in and recovers the account: adding one is a factor change."""
+    identity = env["identity"]
+    env["clock"].offset = -700  # then on 601 s: an access token minted then is good by the real clock
+    old = env["sign_in"]()
+    person = old["identity_id"]
+    _later(env, 10)
+    recent = env["sign_in"](person)
+    _later(env, 591)
+    stale, recent = _refreshed(env, old), _refreshed(env, recent)  # sessions 601 s and 591 s old
+    by_qr = env["sign_in"](person, amr=("qr",))  # approved from another session: nothing proved here
+
+    # A session older than 600 s, or a QR sign-in's however new, may not add one; the code stays unspent.
+    otp = _otp(env, "added@example.com", purpose="add_identifier")
+    for session in (stale, by_qr):
+        resp = _add(env, otp, session)
+        assert (resp.status_code, _code(resp)) == (403, "reauthentication_required"), session["session_id"]
+    assert identity.lookup("email", "added@example.com") is None
+    assert _audits(env, "auth.identifier.added") == []
+    resp = _add(env, otp, recent)
+    assert resp.status_code == 201, resp.text
+    assert identity.lookup("email", "added@example.com")["identity_id"] == person
+
+
+def test_adding_an_identifier_needs_mfa_once_a_second_factor_is_held(env):
+    identity = env["identity"]
+    one = env["sign_in"]()  # a session from a code alone, just begun
+    person = one["identity_id"]
+    _with_totp(env, one)
+
+    # Once they hold a second factor, one factor alone adds no identifier, however fresh its session.
+    otp = _otp(env, "second@example.com", purpose="add_identifier")
+    for session in (one, env["sign_in"](person), env["sign_in"](person, amr=("qr",))):
+        resp = _add(env, otp, session)
+        assert (resp.status_code, _code(resp)) == (403, "mfa_required"), session["session_id"]
+    assert identity.lookup("email", "second@example.com") is None
+
+    # A multi-factor session may, and so may a recovery's, which may replace a lost factor.
+    assert _add(env, otp, env["sign_in"](person, amr=("otp", "totp", "mfa"))).status_code == 201
+    otp = _otp(env, "+91 91234 56789", purpose="add_identifier")
+    assert _add(env, otp, env["sign_in"](person, amr=("recovery",))).status_code == 201
+    assert identity.lookup("email", "second@example.com")["identity_id"] == person
+    assert identity.lookup("mobile", "+91 91234 56789")["identity_id"] == person
 
 
 # Secrecy, outages, and the dev inbox

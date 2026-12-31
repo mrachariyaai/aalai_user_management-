@@ -50,13 +50,17 @@ class MfaVerifyBody(BaseModel):
 
 
 def mfa_step(request: Request, ctx: RequestContext, *, identity_id: str, method: str, amr: list[str],
-             device: DeviceInfo | None, delivery: str) -> JSONResponse | None:
-    """Ask a sign-in by ``method`` for a second factor if the person has a TOTP in use: the answer, or ``None``."""
+             device: DeviceInfo | None, delivery: str, first_factor: str | None = None) -> JSONResponse | None:
+    """Ask a sign-in by ``method`` for a second factor if the person has a TOTP in use: the answer, or ``None``.
+
+    ``first_factor`` is the blind index of the destination the first factor proved, if it proved one.
+    """
     state = request.app.state
     with unit_of_work(state.db, ctx) as uow:
         if not totp_enabled(uow.conn, identity_id):
             return None
-        token = state.mfa.issue(identity_id=identity_id, method=method, amr=amr, device=device, delivery=delivery)
+        token = state.mfa.issue(identity_id=identity_id, method=method, amr=amr, device=device, delivery=delivery,
+                                first_factor=first_factor)
         record_login(uow, identity_id=identity_id, method=method, result="mfa_required", now=utc(state.clock))
     return JSONResponse({"status": "mfa_required", "mfa_token": token, "methods": MFA_METHODS}, headers=NO_STORE)
 

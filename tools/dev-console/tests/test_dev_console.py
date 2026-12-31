@@ -140,6 +140,24 @@ def test_qr_login_tab_plays_both_sides():
         assert used in script, used
 
 
+def test_recovery_tab_recovers_by_code_and_through_a_second_channel():
+    static = REPO_ROOT / "tools" / "dev-console" / "aalai_dev_console" / "static"
+    page, script = (static / "index.html").read_text(), (static / "app.js").read_text()
+    assert '<section data-title="Recovery" data-needs-sign-in>' not in page  # for someone who cannot sign in
+    section = page[page.index('<section data-title="Recovery">'):]
+    section = section[:section.index("</section>")]
+    for shown in ('id="recovery-code-form"', 'name="recovery_code"', 'id="recovery-send-form"',
+                  'id="recovery-verify-form"', 'name="otp_id"'):
+        assert shown in section, shown
+    # By code: an identifier and a recovery code. Through a second channel: the MFA token the Sign in tab
+    # keeps, a code sent for recovery with it (read from the dev inbox), then the verify. Either signs in.
+    for used in ("/v1/auth/recovery/verify", 'purpose: "recovery"', "mfa_token: mfaToken", "recovery_code:",
+                 "identifier: {", "recoverWithCode", "recoverThroughSecondChannel", "newestCode(destination)"):
+        assert used in script, used
+    recover = script[script.index("async function recoverWithCode"):]
+    assert "signedIn(reply.body)" in recover[:recover.index("function setUpRecovery")]
+
+
 def test_call_signs_a_service_token_as_the_chosen_caller(dev):
     upstream = Upstream()
     resp = call(console(dev, upstream), method="POST", path="/internal/v1/identifiers:lookup",

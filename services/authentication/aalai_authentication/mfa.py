@@ -2,9 +2,11 @@
 
 An MFA token is 32 random bytes, base64url, given only to someone who has just proved a first
 factor for an identity with a TOTP in use. The KV keeps its record for 300 s under the token's
-SHA-256, never the token: the identity, the first factor's method and ``amr``, the refresh
-delivery its request asked for, and its device, encrypted (``aad`` = that hash) since a device
-token may be in it. Each record has its own ``mfc_`` id, which records name instead of the token.
+SHA-256, never the token: the identity, the first factor's method and ``amr``, the blind index of
+the destination the first factor proved (``otp.OtpStore.index``: account recovery asks for a
+different one), the refresh delivery its request asked for, and its device, encrypted (``aad`` =
+that hash) since a device token may be in it. Each record has its own ``mfc_`` id, which records
+name instead of the token.
 
 A token may be tried five times, counted by an atomic increment apart from its record, so
 parallel attempts never get more; the fifth failure deletes it. A right code works only for the
@@ -82,6 +84,7 @@ class MfaChallenge:
     device: DeviceInfo  # the device it was made on
     expires_at: float
     attempt: int = 0  # this attempt's number
+    first_factor: str | None = None  # the blind index of the destination the first factor proved
 
 
 class MfaRefused(AalaiError):
@@ -128,12 +131,15 @@ class MfaChallenges:
         self.max_attempts = max_attempts
 
     def issue(self, *, identity_id: str, method: str, amr: list[str], device: DeviceInfo | None,
-              delivery: str) -> str:
-        """A new MFA token for a sign-in by ``method`` (``amr``), on ``device``. Given only to its requester."""
+              delivery: str, first_factor: str | None = None) -> str:
+        """A new MFA token for a sign-in by ``method`` (``amr``), on ``device``. Given only to its requester.
+
+        ``first_factor``: the blind index of the destination a code proved, for a sign-in by one.
+        """
         token = secrets.token_urlsafe(MFA_TOKEN_BYTES)
         key = token_hash(token)
         record = {"challenge_id": new_id("mfc"), "identity_id": identity_id, "method": method, "amr": list(amr),
-                  "delivery": delivery, "expires_at": self.clock() + self.ttl_s,
+                  "first_factor": first_factor, "delivery": delivery, "expires_at": self.clock() + self.ttl_s,
                   "device": self.cipher.encrypt((device or DeviceInfo()).model_dump_json(), aad=key)}
         self.kv.set(f"mfa:{key}", json.dumps(record), self.ttl_s)
         return token
@@ -145,7 +151,7 @@ class MfaChallenges:
         (``invalid_mfa_token``) otherwise, and for a token unknown, expired, complete, or out of attempts;
         ``MfaLocked`` while MFA is locked for the person, before anything is counted.
         """
-        challenge = self._live(token)
+        challenge = self.live(token)
         wait = _held(self.kv, f"{_person(challenge)}:lock", self.clock())
         if wait:
             raise MfaLocked(wait, challenge)
@@ -187,7 +193,8 @@ class MfaChallenges:
             raise invalid_mfa_token(challenge)
         self.kv.delete(f"mfa:{challenge.key}")
 
-    def _live(self, token: str) -> MfaChallenge:
+    def live(self, token: str) -> MfaChallenge:
+        """The challenge ``token`` stands for, counting no attempt: ``invalid_mfa_token`` if it has ended."""
         if not token or len(token) > MAX_TOKEN_LENGTH:
             raise invalid_mfa_token()
         key = token_hash(token)
@@ -198,6 +205,7 @@ class MfaChallenges:
         challenge = MfaChallenge(
             key=key, challenge_id=record["challenge_id"], identity_id=record["identity_id"], method=record["method"],
             amr=record["amr"], delivery=record["delivery"], expires_at=record["expires_at"],
+            first_factor=record.get("first_factor"),
             device=DeviceInfo.model_validate_json(self.cipher.decrypt(record["device"], aad=key)))
         if self.clock() >= challenge.expires_at:
             self.kv.delete(f"mfa:{key}")
@@ -242,6 +250,14 @@ class RecoveryCodes:
             " values (:id, :identity_id, 'recovery_code', :code_hash, :now, :now)"), rows)
         half = RECOVERY_CODE_CHARS // 2
         return rows[0]["id"], [f"{code[:half]}-{code[half:]}" for code in codes]
+
+    def holds(self, conn: Connection, identity_id: str, code: str) -> bool:
+        """Whether ``code`` is one of the person's codes left, spending nothing (``use`` spends it)."""
+        typed = _typed(code)
+        return typed is not None and conn.execute(text(
+            "select 1 from authenticators where identity_id = :identity_id and type = 'recovery_code'"
+            " and code_hash = :code_hash and revoked_at is null"),
+            {"identity_id": identity_id, "code_hash": self._digest(identity_id, typed)}).first() is not None
 
     def use(self, conn: Connection, identity_id: str, code: str, *, now: datetime) -> bool:
         """Spend one of the person's codes as a second factor. ``False`` if it is none of theirs left."""

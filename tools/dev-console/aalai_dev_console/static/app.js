@@ -602,6 +602,50 @@ function setUpQrLogin() {
   onSubmit("qr-poll-form", () => pollQrSession());
 }
 
+// Recovery: with a recovery code, or through a second channel (the MFA token of a sign-in with a code, and a
+// code for recovery sent with it to another identifier). Either signs in, in place of whoever was signed in.
+
+async function recoverWithCode(fields) {
+  const body = {
+    identifier: { type: fields.channel.value, value: fields.value.value },
+    recovery_code: fields.recovery_code.value.trim(), device: consoleDevice(),
+  };
+  const reply = await makeCall(edge("/v1/auth/recovery/verify", body));
+  if (reply && reply.status === 200) signedIn(reply.body);
+}
+
+function needsMfaToken() {
+  if (mfaToken) return false;
+  show("Not sent", "Sign in with a code first (the Sign in tab, steps 1 to 3): its MFA token proves the first channel");
+  return true;
+}
+
+async function sendRecoveryCode(form, verify) {
+  if (needsMfaToken()) return;
+  const channel = form.elements.channel.value;
+  const destination = form.elements.destination.value;
+  const body = { channel, destination, purpose: "recovery", mfa_token: mfaToken };
+  const reply = await makeCall(edge("/v1/auth/otp/send", body));
+  if (!reply || reply.status !== 202) return;
+  verify.otp_id.value = reply.body.otp_id;
+  verify.code.value = (await newestCode(destination)) || "";
+}
+
+// The device and the refresh delivery are those of the sign-in's verify: the MFA token carries them.
+async function recoverThroughSecondChannel(fields) {
+  if (needsMfaToken()) return;
+  const body = { mfa_token: mfaToken, otp_id: fields.otp_id.value.trim(), code: fields.code.value.trim() };
+  const reply = await makeCall(edge("/v1/auth/recovery/verify", body));
+  if (reply && reply.status === 200) signedIn(reply.body); // which ends the MFA step too
+}
+
+function setUpRecovery() {
+  const verify = $("recovery-verify-form").elements;
+  onSubmit("recovery-code-form", (fields) => recoverWithCode(fields));
+  onSubmit("recovery-send-form", () => sendRecoveryCode($("recovery-send-form"), verify));
+  onSubmit("recovery-verify-form", (fields) => recoverThroughSecondChannel(fields));
+}
+
 function setUpExamples() {
   const examples = [["mobile", "+91 98765 43210"], ["mobile", "09876543210"], ["mobile", "0091-98765-43210"],
                     ["email", "User@Example.COM "]];
@@ -634,5 +678,6 @@ setUpKeyProof();
 setUpSignIn();
 setUpPasskeys();
 setUpQrLogin();
+setUpRecovery();
 $("check-health").addEventListener("click", checkHealth);
 setUpSelects().catch((error) => show("The console did not answer", String(error)));

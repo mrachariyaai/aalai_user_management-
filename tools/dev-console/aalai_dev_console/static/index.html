@@ -307,6 +307,41 @@
         </form>
       </section>
 
+      <section data-title="Recovery">
+        <p class="hint">For someone with TOTP turned on who lost it. A recovery signs every session of the account
+          out and signs in with amr ["recovery"], which may replace the lost factor on the MFA tab (it is no MFA
+          session anywhere else). It restores sign-in only. Any failure is 401 recovery_failed, alike; too many from
+          this IP are 429 recovery_locked. The tokens are kept in page memory, as after any sign-in.</p>
+        <form method="post" autocomplete="off" id="recovery-code-form">
+          <h2>With a recovery code</h2>
+          <p class="hint">POST /v1/auth/recovery/verify (gateway) with any identifier of the account and one of its
+            recovery codes, which works once.</p>
+          <label>Channel <select name="channel"><option>email</option><option>mobile</option></select></label>
+          <label>Mobile number or email <input name="value" required></label>
+          <label>Recovery code <input name="recovery_code" required autocomplete="one-time-code"></label>
+          <button>Recover</button>
+        </form>
+        <form method="post" autocomplete="off" id="recovery-send-form">
+          <h2>Through a second channel: 1. Send a code</h2>
+          <p class="hint">First sign in with a code on the Sign in tab (steps 1 to 3): the account asks for a second
+            factor, and the MFA token it gives is kept in page memory. That proves the first channel. POST
+            /v1/auth/otp/send (gateway) with purpose recovery and that token then sends a code to another
+            identifier; the dev inbox is read for you. The answer is the same for any identifier: only another
+            verified one of the same account recovers it.</p>
+          <label>Channel <select name="channel"><option>mobile</option><option>email</option></select></label>
+          <label>Another mobile number or email <input name="destination" required></label>
+          <button>Send code</button>
+        </form>
+        <form method="post" autocomplete="off" id="recovery-verify-form">
+          <h2>2. Recover</h2>
+          <p class="hint">POST /v1/auth/recovery/verify (gateway) with the MFA token, the OTP id and the code. The
+            token lasts five minutes from the sign-in.</p>
+          <label>OTP id <input name="otp_id" required></label>
+          <label>Code <input name="code" required inputmode="numeric"></label>
+          <button>Recover</button>
+        </form>
+      </section>
+
       <section data-title="MFA" data-needs-sign-in>
         <p class="hint">TOTP is an optional second factor: once it is on, a sign-in with a code also asks for a TOTP
           code or a recovery code. Once you hold a second factor (TOTP or a passkey), changing any sign-in factor
@@ -356,7 +391,9 @@
         <form method="post" autocomplete="off" id="add-identifier-form">
           <h2>Add an identifier</h2>
           <p class="hint">POST /v1/auth/otp/send with purpose add_identifier (the dev inbox is read for you), then
-            POST /v1/auth/identifiers with the code.</p>
+            POST /v1/auth/identifiers with the code. Each identifier signs in and recovers the account, so this needs
+            a session of the last 10 minutes that is not a QR sign-in's, and a multi-factor session once you hold a
+            second factor.</p>
           <label>Channel <select name="channel"><option>email</option><option>mobile</option></select></label>
           <label>Mobile number or email <input name="destination" required></label>
           <button type="button" id="add-identifier-send">Send code</button>

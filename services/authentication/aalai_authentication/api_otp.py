@@ -2,7 +2,8 @@
 
 Sending a code never asks identity whether the destination has an account, so its answer is the
 same either way. Only someone who has just proved control of a destination with its code learns
-whether it has an account.
+whether it has an account. A code for ``recovery`` is sent with the MFA token of a sign-in that
+asked for a second factor, and is bound to it (``api_recovery``).
 """
 from __future__ import annotations
 
@@ -10,7 +11,7 @@ from typing import Any, Literal
 
 from fastapi import APIRouter, Depends, Request
 from fastapi.responses import JSONResponse
-from pydantic import BaseModel
+from pydantic import BaseModel, model_validator
 
 from aalai_common.access import AccessClass, access
 from aalai_common.context import RequestContext
@@ -19,6 +20,8 @@ from aalai_common.ids import is_valid_id
 from aalai_common.uow import unit_of_work
 
 from .api_mfa import mfa_step
+from .api_recovery import recovery_purpose
+from .factors import guard_factor_setup
 from .identity_client import DeviceInfo
 from .logins import direct_user, signed_in
 from .otp import RESEND_AFTER_S, InvalidOtp, OtpClaim, OtpLocked, normalize_destination
@@ -36,6 +39,13 @@ class SendBody(BaseModel):
     channel: Literal["mobile", "email"]
     destination: str  # normalize_destination decides what is valid: 422 invalid_identifier
     purpose: Literal["signin", "add_identifier", "recovery"]
+    mfa_token: str | None = None  # for recovery, and only for it: the sign-in step whose account it recovers
+
+    @model_validator(mode="after")
+    def _token_for_recovery(self) -> "SendBody":
+        if (self.purpose == "recovery") != (self.mfa_token is not None):
+            raise ValueError("an mfa_token is sent for purpose recovery, and only for it")
+        return self
 
 
 class VerifyBody(BaseModel):
@@ -83,10 +93,16 @@ def _verified(request: Request, ctx: RequestContext, otp_id: str, code: str, pur
 
 @router.post("/v1/auth/otp/send", status_code=202)
 def send_otp(body: SendBody, request: Request, ctx: RequestContext = access(AccessClass.PUBLIC)):
-    """The same answer whether or not the destination has an account: identity is never asked."""
+    """The same answer whether or not the destination has an account: identity is never asked.
+
+    A code for ``recovery`` needs a live MFA token (401 ``recovery_failed`` otherwise) and works only
+    with it. It is sent to whichever destination is named, alike: only another verified identifier
+    of the token's account than its first factor recovers the account with it.
+    """
     state = request.app.state
     destination = normalize_destination(body.channel, body.destination)
-    otp_id, code = state.otp.issue(body.channel, destination, body.purpose, ip=ctx.ip)
+    purpose = recovery_purpose(request, ctx, body.mfa_token) if body.purpose == "recovery" else body.purpose
+    otp_id, code = state.otp.issue(body.channel, destination, purpose, ip=ctx.ip)
     state.otp_sender.send(body.channel, destination, code, body.purpose)
     with unit_of_work(state.db, ctx) as uow:
         uow.audit("auth.otp.sent", resource_type="otp", resource_id=otp_id,
@@ -117,7 +133,7 @@ def verify_otp(body: VerifyBody, request: Request, ctx: RequestContext = access(
         raise Forbidden("account_unavailable", "This account cannot sign in")
     # Someone with a TOTP in use is asked for it (or a recovery code) before any session.
     asked = mfa_step(request, ctx, identity_id=held["identity_id"], method=METHOD, amr=OTP_AMR, device=body.device,
-                     delivery=body.refresh_delivery)
+                     delivery=body.refresh_delivery, first_factor=state.otp.index(claim.channel, claim.destination))
     if asked is not None:
         return asked
     return signed_in(request, ctx, identity_id=held["identity_id"], amr=OTP_AMR, method=METHOD, device=body.device,
@@ -140,8 +156,16 @@ def register(body: RegisterBody, request: Request, ctx: RequestContext = access(
 
 @router.post("/v1/auth/identifiers", status_code=201)
 def add_identifier(body: AddIdentifierBody, request: Request, ctx: RequestContext = Depends(direct_user)):
-    """Add the mobile number or email address a code sent for ``add_identifier`` proves."""
+    """Add the mobile number or email address a code sent for ``add_identifier`` proves.
+
+    Each identifier signs in and recovers the account, so adding one is a factor change
+    (``factors.guard_factor_setup``): a session of the last 600 s that is not a QR sign-in's, and MFA
+    (or recovery) once a second factor is held. A refused session spends no code. The check is a
+    transaction of its own: identity adds the identifier, after it.
+    """
     state = request.app.state
+    with state.db.transaction() as conn:
+        guard_factor_setup(conn, ctx.principal, now=utc(state.clock), max_age_s=state.settings.factor_setup_max_age_s)
     claim = _verified(request, ctx, body.otp_id, body.code, "add_identifier", sign_in=False)
     added = state.identity.add_identifier(ctx.principal.sub, claim.channel, claim.destination)
     with unit_of_work(state.db, ctx) as uow:
