@@ -7,6 +7,7 @@ import hmac
 import os
 import tempfile
 from pathlib import Path
+from typing import Callable
 
 from cryptography.exceptions import InvalidTag
 from cryptography.hazmat.primitives import hashes
@@ -19,6 +20,30 @@ HKDF_SALT = b"aalai-platform-v1"
 TOKEN_PREFIX = "v1."
 
 
+def create_file_once(path: Path, make: Callable[[], bytes]) -> bytes:
+    """Return the bytes of the file at ``path``, first creating it (mode 0600) if there is none.
+
+    An existing file is never overwritten. ``make()`` is written aside and then linked into
+    place, so services starting together all read one complete file.
+    """
+    path = Path(path)
+    if not path.exists():
+        path.parent.mkdir(parents=True, exist_ok=True)
+        fd, tmp = tempfile.mkstemp(dir=path.parent, prefix=path.name + ".")  # mode 0600
+        try:
+            with os.fdopen(fd, "wb") as fh:
+                fh.write(make())
+                fh.flush()
+                os.fsync(fh.fileno())
+            try:
+                os.link(tmp, path)
+            except FileExistsError:
+                pass  # another process created it first: use that one
+        finally:
+            os.unlink(tmp)
+    return path.read_bytes()
+
+
 class LocalKeyManager:
     """A master key held in a local file; every use gets its own key derived from it."""
 
@@ -29,27 +54,8 @@ class LocalKeyManager:
 
     @classmethod
     def load_or_create(cls, path: Path) -> "LocalKeyManager":
-        """Read the key at ``path``, first creating it (mode 0600) if there is none.
-
-        An existing file is never overwritten. The key is written aside and then linked into
-        place, so services starting together all read one complete key.
-        """
-        path = Path(path)
-        if not path.exists():
-            path.parent.mkdir(parents=True, exist_ok=True)
-            fd, tmp = tempfile.mkstemp(dir=path.parent, prefix=path.name + ".")  # mode 0600
-            try:
-                with os.fdopen(fd, "wb") as fh:
-                    fh.write(os.urandom(KEY_BYTES))
-                    fh.flush()
-                    os.fsync(fh.fileno())
-                try:
-                    os.link(tmp, path)
-                except FileExistsError:
-                    pass  # another process created it first: use that one
-            finally:
-                os.unlink(tmp)
-        return cls(path.read_bytes())
+        """Read the key at ``path``, first creating it if there is none (see ``create_file_once``)."""
+        return cls(create_file_once(path, lambda: os.urandom(KEY_BYTES)))
 
     def derive(self, purpose: str) -> bytes:
         hkdf = HKDF(algorithm=hashes.SHA256(), length=KEY_BYTES, salt=HKDF_SALT, info=purpose.encode())

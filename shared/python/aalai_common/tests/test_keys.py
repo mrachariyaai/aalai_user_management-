@@ -6,7 +6,7 @@ import stat
 import pytest
 
 from aalai_common.config import ServiceSettings
-from aalai_common.keys import FieldCipher, LocalKeyManager, blind_index
+from aalai_common.keys import FieldCipher, LocalKeyManager, blind_index, create_file_once
 
 KEY = bytes(range(32))
 OTHER_KEY = bytes(range(1, 33))
@@ -64,6 +64,37 @@ def test_key_manager_creates_once_with_0600_and_never_overwrites(tmp_path):
     with pytest.raises(ValueError):
         LocalKeyManager.load_or_create(path)
     assert path.read_bytes() == b"short"  # a damaged key is reported, not replaced
+
+
+def test_create_file_once_creates_with_0600_and_never_overwrites(tmp_path):
+    path = tmp_path / "sub" / "a.key"
+    calls = []
+
+    def make(data):
+        def _make():
+            calls.append(data)
+            return data
+        return _make
+
+    assert create_file_once(path, make(b"first")) == b"first"
+    assert path.read_bytes() == b"first"
+    assert stat.S_IMODE(path.stat().st_mode) == 0o600
+    assert create_file_once(path, make(b"second")) == b"first"
+    assert calls == [b"first"]  # make is not called for an existing file
+    assert path.read_bytes() == b"first"
+    assert [p.name for p in path.parent.iterdir()] == ["a.key"]  # no temporary files left
+
+
+def test_create_file_once_returns_the_winner_of_a_race(tmp_path):
+    path = tmp_path / "a.key"
+
+    def make():
+        path.write_bytes(b"theirs")  # another starter creates it while we are still writing
+        return b"ours"
+
+    assert create_file_once(path, make) == b"theirs"
+    assert path.read_bytes() == b"theirs"
+    assert [p.name for p in tmp_path.iterdir()] == ["a.key"]
 
 
 def test_derive_separates_purposes(tmp_path):

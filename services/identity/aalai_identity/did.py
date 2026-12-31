@@ -3,8 +3,6 @@ from __future__ import annotations
 
 import base64
 import json
-import os
-import tempfile
 from pathlib import Path
 
 import jwt
@@ -13,6 +11,7 @@ from cryptography.hazmat.primitives.asymmetric import ec
 from jwt.algorithms import ECAlgorithm
 
 from aalai_common.errors import ValidationFailed
+from aalai_common.keys import create_file_once
 
 DID_CONTEXT = "https://www.w3.org/ns/did/v1"
 JWS_CONTEXT = "https://w3id.org/security/suites/jws-2020/v1"
@@ -32,29 +31,14 @@ def verification_method(did: str, fragment: str, jwk: dict) -> dict:
     return {"id": f"{did}#{fragment}", "type": "JsonWebKey2020", "controller": did, "publicKeyJwk": jwk}
 
 
-def _load_or_create_key(path: Path) -> ec.EllipticCurvePrivateKey:
-    """Read the P-256 key at ``path``, first creating it (mode 0600) if there is none.
+def _new_key_pem() -> bytes:
+    return ec.generate_private_key(ec.SECP256R1()).private_bytes(
+        serialization.Encoding.PEM, serialization.PrivateFormat.PKCS8, serialization.NoEncryption())
 
-    As for the master key: an existing file is never overwritten, and the key is written aside
-    and then linked into place, so services starting together all read one complete key.
-    """
-    if not path.exists():
-        path.parent.mkdir(parents=True, exist_ok=True)
-        pem = ec.generate_private_key(ec.SECP256R1()).private_bytes(
-            serialization.Encoding.PEM, serialization.PrivateFormat.PKCS8, serialization.NoEncryption())
-        fd, tmp = tempfile.mkstemp(dir=path.parent, prefix=path.name + ".")  # mode 0600
-        try:
-            with os.fdopen(fd, "wb") as fh:
-                fh.write(pem)
-                fh.flush()
-                os.fsync(fh.fileno())
-            try:
-                os.link(tmp, path)
-            except FileExistsError:
-                pass  # another process created it first: use that one
-        finally:
-            os.unlink(tmp)
-    return serialization.load_pem_private_key(path.read_bytes(), password=None)
+
+def _load_or_create_key(path: Path) -> ec.EllipticCurvePrivateKey:
+    """The P-256 key at ``path``, first created if there is none; never overwritten."""
+    return serialization.load_pem_private_key(create_file_once(path, _new_key_pem), password=None)
 
 
 class PlatformDid:
