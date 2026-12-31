@@ -5,6 +5,22 @@ All notable changes to the AALAI platform. The format follows
 [Semantic Versioning](https://semver.org/spec/v2.0.0.html). [FEATURES.md](FEATURES.md)
 lists what each component does and its current version.
 
+## [0.2.0-alpha.9] - 2026-12-31
+
+Plan 2, Task 9.
+
+### Added
+- **aalai-authentication 0.3.0:**
+  - passkeys (WebAuthn): register one while signed in, and sign in with it without typing an identifier (`/v1/auth/passkeys/...`); a passkey sign-in counts as MFA (`amr` `passkey`, `mfa`);
+  - user verification and a resident key are required; the site and allowed origins come only from settings, and each challenge works once;
+  - every refused passkey sign-in gets the same 401 `passkey_invalid`, and a passkey whose counter goes backwards is refused; passkey login options reveal nothing about accounts;
+  - `GET /v1/auth/authenticators` lists your passkeys, and `DELETE /v1/auth/authenticators/{id}` removes one;
+  - the OTP and passkey sign-ins finish through one shared step (device check, new-device event, session).
+- **aalai-dev-console 0.6.0:** a "Passkeys" section to register, sign in, list and remove passkeys; open the console at http://localhost:3199 for passkeys.
+
+### Changed
+- New dependency: `webauthn` 3.1 (py_webauthn).
+
 ## [0.2.0-alpha.8] - 2026-12-31
 
 Plan 2, Task 8.
@@ -152,6 +168,7 @@ This is the Plan 1 foundation: the service framework, the API gateway, and the e
   - internal APIs are blocked, and headers that clients could spoof are stripped.
 - Tooling: a local runner (`scripts/dev.sh`), cross-service end-to-end tests and CI.
 
+[0.2.0-alpha.9]: https://github.com/mrachariyaai/aalai_user_management-/compare/v0.2.0-alpha.8...v0.2.0-alpha.9
 [0.2.0-alpha.8]: https://github.com/mrachariyaai/aalai_user_management-/compare/v0.2.0-alpha.7...v0.2.0-alpha.8
 [0.2.0-alpha.7]: https://github.com/mrachariyaai/aalai_user_management-/compare/v0.2.0-alpha.6...v0.2.0-alpha.7
 [0.2.0-alpha.6]: https://github.com/mrachariyaai/aalai_user_management-/compare/v0.2.0-alpha.5...v0.2.0-alpha.6
