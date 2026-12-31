@@ -5,6 +5,22 @@ All notable changes to the AALAI platform. The format follows
 [Semantic Versioning](https://semver.org/spec/v2.0.0.html). [FEATURES.md](FEATURES.md)
 lists what each component does and its current version.
 
+## [0.3.0-alpha.1] - 2026-12-31
+
+Plan 4a, Task 1: the user-profile service (PF-03).
+
+### Added
+- **aalai-user-profile 0.1.0** (new, port 8103): a person's account.
+  - It is created when identity's `user.registered` event arrives, or on the person's first request if that comes first. It is created once, even when two first requests race, and its creation is audited.
+  - `GET /v1/users/me` shows the AALAI ID, display name, preferred language and communication preferences. The defaults: English; in-app, email and SMS; no quiet hours; no opt-outs.
+  - Email and mobile are not repeated here: they stay with identity (`/v1/identity/me`).
+  - Account data is encrypted at rest, and each row is bound to its identity.
+  - Only the person themselves may use these routes: a token held by an application, an agent or a delegate gets 403 `user_required`.
+- **aalai-dev-console 0.13.0:** a "User profile" tab reads the account through the gateway.
+
+### Changed
+- `scripts/dev.sh` starts user-profile after authentication and before the gateway, and CI installs it.
+
 ## [0.2.0] - 2026-12-31
 
 Plan 2 complete: identity and authentication, merged to `main`. This release adds the fixes from the whole-branch final review.
@@ -277,6 +293,7 @@ This is the Plan 1 foundation: the service framework, the API gateway, and the e
   - internal APIs are blocked, and headers that clients could spoof are stripped.
 - Tooling: a local runner (`scripts/dev.sh`), cross-service end-to-end tests and CI.
 
+[0.3.0-alpha.1]: https://github.com/mrachariyaai/aalai_user_management-/compare/v0.2.0...v0.3.0-alpha.1
 [0.2.0]: https://github.com/mrachariyaai/aalai_user_management-/compare/v0.2.0-alpha.15...v0.2.0
 [0.2.0-alpha.15]: https://github.com/mrachariyaai/aalai_user_management-/compare/v0.2.0-alpha.14...v0.2.0-alpha.15
 [0.2.0-alpha.14]: https://github.com/mrachariyaai/aalai_user_management-/compare/v0.2.0-alpha.13...v0.2.0-alpha.14
