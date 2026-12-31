@@ -187,6 +187,28 @@ def test_refuses_a_foreign_host_header_and_a_non_json_post(dev):
     assert upstream.sent == []
 
 
+def test_every_response_refuses_framing_and_external_content(dev, tmp_path, monkeypatch):
+    client = console(dev)
+    bad_call = {"target": "nope", "method": "GET", "path": "/v1/x"}
+    responses = {
+        200: [client.get("/"), client.get("/static/app.js"), client.get("/api/version")],
+        403: [client.get("/", headers={"host": "evil.example"})],
+        404: [client.get("/nowhere"), client.get("/static/nowhere.js")],
+        415: [client.post("/api/call", content="{}", headers={"content-type": "text/plain"})],
+        422: [client.post("/api/call", json=bad_call), client.post("/api/call", json={})],
+    }
+    monkeypatch.setattr("aalai_dev_console.main.REPO_ROOT", tmp_path)  # no VERSION file: a 500
+    responses[500] = [client.get("/api/version")]
+    for status, group in responses.items():
+        for resp in group:
+            assert resp.status_code == status, resp.text
+            assert resp.headers["x-frame-options"] == "DENY", resp.url
+            assert resp.headers["content-security-policy"] == (
+                "default-src 'self'; frame-ancestors 'none'; base-uri 'none'"), resp.url
+            assert resp.headers["x-content-type-options"] == "nosniff"
+            assert resp.headers["referrer-policy"] == "no-referrer"
+
+
 def test_services_health_lists_directory_and_gateway(dev):
     def reply(request):
         if request.url.host == "audit.test":

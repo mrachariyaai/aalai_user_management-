@@ -28,6 +28,14 @@ STATIC_DIR = Path(__file__).parent / "static"
 LOOPBACK_HOSTS = ("127.0.0.1", "localhost", "::1")
 UPSTREAM_TIMEOUT_S = 10.0
 HEALTH_TIMEOUT_S = 1.0
+# No other page may frame the console (a click there would act with its keys), and the browser
+# holds the page to its own assets.
+SECURITY_HEADERS = {
+    "X-Frame-Options": "DENY",
+    "Content-Security-Policy": "default-src 'self'; frame-ancestors 'none'; base-uri 'none'",
+    "X-Content-Type-Options": "nosniff",
+    "Referrer-Policy": "no-referrer",
+}
 
 
 class CallBody(BaseModel):
@@ -64,9 +72,22 @@ def build_app(settings: DevConsoleSettings, *, transport: httpx.BaseTransport | 
     app = FastAPI(title="AALAI Dev Console", version=__version__, lifespan=lifespan,
                   docs_url=None, redoc_url=None, openapi_url=None)
     install_error_handlers(app)
+    unhandled_error = app.exception_handlers[Exception]
+
+    # A 500 is answered outside every middleware, so it needs the headers added here.
+    @app.exception_handler(Exception)
+    async def unhandled(request: Request, exc: Exception):
+        response = await unhandled_error(request, exc)
+        response.headers.update(SECURITY_HEADERS)
+        return response
 
     @app.middleware("http")
     async def guard(request: Request, call_next):
+        response = refusal(request) or await call_next(request)
+        response.headers.update(SECURITY_HEADERS)
+        return response
+
+    def refusal(request: Request):
         # Another web page open in the same browser must not be able to drive the console: the
         # Host check stops DNS rebinding, and requiring JSON forces a cross-origin preflight.
         if _host_name(request) not in LOOPBACK_HOSTS:
@@ -74,7 +95,7 @@ def build_app(settings: DevConsoleSettings, *, transport: httpx.BaseTransport | 
         media_type = request.headers.get("content-type", "").split(";")[0].strip().lower()
         if request.method == "POST" and media_type != "application/json":
             return error_response(request, AalaiError("json_required", "Send application/json", status=415))
-        return await call_next(request)
+        return None
 
     @app.get("/")
     def page():
