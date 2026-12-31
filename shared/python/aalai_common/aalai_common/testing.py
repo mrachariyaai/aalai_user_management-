@@ -109,3 +109,28 @@ class TestIssuer:
         from .tokens import JwksCache, SessionRevocations, TokenVerifier
 
         return TokenVerifier(self.ISSUER, self.AUDIENCE, JwksCache(self.jwks), SessionRevocations(kv))
+
+
+class CapturingPublisher:
+    """Outbox publisher for tests: records events; ``fail_times`` makes the next calls fail."""
+
+    def __init__(self, delay_s: float = 0.0):
+        import threading
+
+        self.events = []
+        self.fail_times = 0
+        self.delay_s = delay_s
+        self._lock = threading.Lock()
+
+    def __call__(self, events) -> None:
+        import time
+
+        from .errors import ServiceUnavailable
+
+        if self.delay_s:
+            time.sleep(self.delay_s)
+        with self._lock:
+            if self.fail_times > 0:
+                self.fail_times -= 1
+                raise ServiceUnavailable("upstream_unavailable", "events service down (test)")
+            self.events.extend(events)
