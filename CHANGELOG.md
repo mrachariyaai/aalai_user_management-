@@ -5,6 +5,22 @@ All notable changes to the AALAI platform. The format follows
 [Semantic Versioning](https://semver.org/spec/v2.0.0.html). [FEATURES.md](FEATURES.md)
 lists what each component does and its current version.
 
+## [0.2.0-alpha.15] - 2026-12-31
+
+Plan 2, Task 14. No component changes: wiring checks and tests.
+
+### Tests
+- Cross-service end-to-end tests through the gateway, on real processes with throwaway Postgres and Redis:
+  - register with a one-time code, then read the identity; the audit chain records it, verifies, and holds no personal fields;
+  - after sign-out the old token is refused at identity, audit and authentication on the next request (measured 15–21 ms; the bound is 1 s);
+  - revoking a device signs out that device by the event path (about 0.85 s; the bound is 10 s) and leaves the person's other devices signed in;
+  - QR login end to end; a passkey registered and used through the gateway;
+  - one person signing in to two applications gets the same AALAI ID and DID in both.
+- A service-boundary test: every service and the gateway import only the standard library, third-party packages, `aalai-common` and their own package.
+
+### Documentation
+- README: the e2e stack and how to run it.
+
 ## [0.2.0-alpha.14] - 2026-12-31
 
 Plan 2, Task 13b (added at the owner's request: one simple test application that shows what is built).
@@ -245,6 +261,7 @@ This is the Plan 1 foundation: the service framework, the API gateway, and the e
   - internal APIs are blocked, and headers that clients could spoof are stripped.
 - Tooling: a local runner (`scripts/dev.sh`), cross-service end-to-end tests and CI.
 
+[0.2.0-alpha.15]: https://github.com/mrachariyaai/aalai_user_management-/compare/v0.2.0-alpha.14...v0.2.0-alpha.15
 [0.2.0-alpha.14]: https://github.com/mrachariyaai/aalai_user_management-/compare/v0.2.0-alpha.13...v0.2.0-alpha.14
 [0.2.0-alpha.13]: https://github.com/mrachariyaai/aalai_user_management-/compare/v0.2.0-alpha.12...v0.2.0-alpha.13
 [0.2.0-alpha.12]: https://github.com/mrachariyaai/aalai_user_management-/compare/v0.2.0-alpha.11...v0.2.0-alpha.12

@@ -1,6 +1,6 @@
 # AALAI Platform: Feature List
 
-Platform version: **0.2.0-alpha.14** (history in [CHANGELOG.md](CHANGELOG.md))
+Platform version: **0.2.0-alpha.15** (history in [CHANGELOG.md](CHANGELOG.md))
 
 ## Versioning
 
@@ -120,7 +120,7 @@ The tag in brackets is the version that added the feature: `[component version �
     - it refuses to be shown inside another page, and its content policy keeps out anything that is not its own;
     - it never stores what you type, and it shows responses as plain text.
 - `[0.2.0 · 0.2.0-alpha.5]` A "Credentials & card" tab checks a pasted credential or card payload.
-  - Sign-in and "my account" pages arrive with Plan 2 Tasks 7–8, and each later task adds its own section.
+  - Sign-in and "my account" pages arrived with Plan 2 Tasks 7–8, and each later task added its own section.
 - `[0.3.0 · 0.2.0-alpha.6]` An "Applications & agents" section: client lookup, and a helper that makes a test P-256 key and signs its registration proof in the browser.
 - `[0.4.0 · 0.2.0-alpha.7]` A "Sessions & tokens" section: the discovery document, the signing-key set and a refresh form.
 - `[0.5.0 · 0.2.0-alpha.8]` Sign in and register with a one-time code from the dev inbox, then use "My account" through the gateway. Tokens live only in the page's memory; refresh and sign out.
