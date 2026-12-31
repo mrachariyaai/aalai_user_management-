@@ -72,32 +72,30 @@ JOSE work uses PyJWT + cryptography, already installed.
   `uow.platform_unit_of_work` (audited); `/internal/` denials are audited with the calling
   service as actor; the broker delivers per subscriber in order and never drops events
   during an outage; a database-rejected value (e.g. a NUL character) is 422 `invalid_input`.
+- **A person's AALAI ID in an audit record** is only ever `actor_id` or `on_behalf_of`
+  (stored in the erasable `audit_personal` table, Task 0) or `subject_pseudonym`; never
+  `resource_id` or `details`. `identity` computes `subject_pseudonym` locally for records
+  about a person (it holds the pseudonym secrets).
 - Field-level encryption and blind indexes use keys derived from the master key with a
   per-purpose label (Task 1). Labels used: `identity:identifier:v1`,
   `identity:identifier-index:v1`, `authentication:otp:v1`, `authentication:totp:v1`,
   `authentication:recovery-code:v1`.
 
-## Decision needed before execution: how audit rows name a person
+## Decision: audit rows keep personal fields in an erasable side table (approved 2026-12-31)
 
-Plan 1's audit chain stores `actor_id` (the raw AALAI ID), IP and user agent in an
-append-only, hash-chained table. Spec §6/§10 asks for actor, IP and device on every row,
-but §5.5 and §8.2 say audit logs are kept "under pseudonym only" after erasure, and an
-append-only row can never be edited. Plan 2 is the first plan that writes real people into
-the chain, so this must be settled first. Options:
+Plan 1's chain stored `actor_id`, `on_behalf_of`, IP and user agent inside append-only,
+hash-chained rows, so an erased person would stay linkable (spec §5.5 and §8.2 say audit
+logs are kept "under pseudonym only"). Chosen option C: from Task 0 on, the audit service
+moves those four fields into `audit_personal`, an ordinary table, and the chain hashes a
+salted digest of them instead. The chain still verifies end to end, "my activity" still
+works, and erasure (an `identity.deleted` event, or the 1-year IP retention of Plan 10)
+deletes the side rows, leaving only unlinkable rows behind. Rejected: A (keep as is: an
+erased person stays linkable) and B (pseudonym at write time: every audited request would
+need `identity`, and "my activity" would need `audit` to call `identity`, against §5.3).
 
-- **A. Keep as is.** Simplest. An erased person's history stays linkable by their AALAI ID,
-  and their IPs stay for as long as the chain does. Conflicts with §8.2.
-- **B. Pseudonym at write time.** Every service writes HMAC(person's secret, AALAI ID)
-  instead of the ID, and truncated IPs. Erasure deletes the secret. Every audited request
-  then needs the pseudonym from `identity`, and "my activity" needs `audit` to call
-  `identity` (against §5.3).
-- **C. Personal fields beside the chain (recommended).** The chain hashes a salted
-  commitment of `actor_id`, `on_behalf_of`, IP and user agent; the values themselves sit in
-  an erasable side table `audit_personal` (row, salt, values). The chain still verifies,
-  "my activity" still works, and erasure (or the 1-year IP retention) deletes side rows, so
-  what remains is unlinkable. One change to the audit service; no new service calls.
-
-With C, an extra first task (Task 0, audit service) is added before Task 1.
+Known remaining copies, for Plan 10 retention: the `audit.recorded` events in the events
+log and each service's published outbox rows also hold these fields; Plan 10 purges
+delivered transport copies.
 
 ## Deviations from the design (decided in this plan; confirm when reviewing)
 
@@ -142,6 +140,9 @@ With C, an extra first task (Task 0, audit service) is added before Task 1.
 ## File structure
 
 ```
+services/audit/
+  migrations/0002_personal_fields.sql   aalai_audit/{chain,api,main}.py (modified)
+  tests/test_personal_fields.py         scripts/verify_audit_chain.py (modified)
 services/identity/
   pyproject.toml   migrations/0001_identity.sql … 0004_clients.sql
   aalai_identity/  __init__.py settings.py main.py did.py repo.py identifiers.py devices.py
@@ -171,6 +172,74 @@ Interfaces, rerun them (expected: PASS), then run the whole suite `.venv/bin/pyt
 Each service follows Plan 1's layout: `__init__.py` defines `__version__`, `SERVICE_NAME`
 and `MIGRATIONS_DIR`; `main.py` has `build_app(settings, *, kv=None, ...)` and `main()`;
 tests build the app on `pg.create_database()` + `apply_migrations` with `MemoryKV`.
+
+---
+
+### Task 0: Audit: personal fields in an erasable side table
+
+**Files:**
+- Create: `services/audit/migrations/0002_personal_fields.sql`,
+  `services/audit/tests/test_personal_fields.py`
+- Modify: `services/audit/aalai_audit/chain.py`, `services/audit/aalai_audit/api.py`,
+  `services/audit/aalai_audit/main.py`, `scripts/verify_audit_chain.py`,
+  `services/audit/tests/test_audit_service.py` (only where a test reads personal columns
+  from `audit_events` directly)
+
+**Interfaces:**
+- Consumes: Plan 1's chain (`append`, `verify_chain`, `canonical_hash`, `GENESIS`,
+  `LOCK_KEY`), `AuditRecord` (unchanged for producers), `subscriber_router` handlers.
+- Produces:
+  - Migration: `alter table audit_events add column personal_digest char(64)`; table
+    `audit_personal(seq bigint primary key references audit_events (seq), salt bytea not
+    null, actor_id text, on_behalf_of text, ip text, user_agent text, created_at timestamptz
+    not null default now())` with indexes `(actor_id, seq)` and `(on_behalf_of, seq)`. No
+    append-only trigger on it. Existing rows are untouched (the trigger forbids it).
+  - `PERSONAL_FIELDS = ("actor_id", "on_behalf_of", "ip", "user_agent")`.
+  - `personal_digest(salt: bytes, values: dict) -> str`: HMAC-SHA256 with key `salt` over
+    `json.dumps({f: values.get(f) for f in PERSONAL_FIELDS}, sort_keys=True,
+    separators=(",", ":"))`, hex.
+  - `append(conn, record) -> int | None` (same signature): draws a 32-byte salt, writes the
+    `audit_events` row with the four fields NULL and `personal_digest` set, then the
+    `audit_personal` row, in the same transaction under the existing advisory lock.
+  - The hashed record is the stored row: the four fields are `null` in it, and the key
+    `personal_digest` is included **only when the column is not null**, so rows written
+    before this task (raw fields, no digest) still verify unchanged.
+  - `verify_chain(conn, start_seq=1, batch=1000)` keeps its return shape and algorithm over
+    stored rows. New `verify_personal(conn) -> tuple[bool, int, int | None]`: for every
+    `audit_personal` row, the digest of its values with its salt equals the chain row's
+    `personal_digest`; `(ok, checked, first bad seq)`.
+  - `GET /internal/v1/audit/verify` → `{"ok", "checked", "first_bad_seq", "personal_ok",
+    "personal_checked", "personal_first_bad_seq"}`; `ok` is the chain result only.
+    `scripts/verify_audit_chain.py` prints the same keys and exits 1 if either check fails.
+  - `GET /v1/audit/events` (SELF) returns the same item shape as before. It finds rows
+    where `audit_personal.actor_id = sub`, plus legacy rows (`personal_digest is null`)
+    where `audit_events.actor_id = sub`, and fills the four fields from the side table.
+  - Event handler `identity.deleted` (data `{"identity_id"}`; `event.source` must be
+    `identity`, else 422 `source_mismatch`): deletes every `audit_personal` row whose
+    `actor_id` or `on_behalf_of` equals the identity, and appends an audit record
+    `audit.personal_fields.erased` with `details {"rows": n}` and **no identity id**.
+    Subscriptions become `["audit.recorded", "identity.deleted"]`.
+
+- [ ] **Step 1: Write failing tests** in `test_personal_fields.py`:
+  - `test_chain_rows_hold_no_personal_fields`: after ingesting a record with actor, IP,
+    user agent and on-behalf-of, the `audit_events` row has all four NULL and a 64-char
+    `personal_digest`; `audit_personal` holds the values;
+  - `test_chain_and_personal_digests_verify`: `verify_chain` and `verify_personal` both
+    `ok`;
+  - `test_tampered_personal_row_detected`: `update audit_personal set ip = '6.6.6.6'` →
+    `verify_personal` returns `(False, _, seq)`, and `verify_chain` is still ok;
+  - `test_identity_deleted_erases_side_rows_and_chain_still_verifies`: rows of person X
+    (as actor and as on-behalf-of) are gone; rows of person Y remain; `verify_chain` ok;
+    no column of `audit_events` or `audit_personal` contains X;
+  - `test_identity_deleted_from_another_service_rejected` (422 `source_mismatch`);
+  - `test_my_activity_reads_from_side_table_and_is_empty_after_erasure`;
+  - `test_legacy_rows_without_digest_still_verify_and_list`: a row inserted the Plan 1
+    way (raw fields, hash without `personal_digest`) verifies and appears in "my
+    activity";
+  - `test_verify_endpoint_and_script_report_personal_check`;
+  - `test_subscribes_to_identity_deleted`.
+- [ ] **Step 2–4:** FAIL → implement → PASS (`.venv/bin/pytest services/audit -q`).
+- [ ] **Step 5:** Commit `feat(audit): personal fields in an erasable side table`.
 
 ---
 
@@ -257,10 +326,14 @@ tests build the app on `pg.create_database()` + `apply_migrations` with `MemoryK
   - `GET /id/{ulid}/did.json` (PUBLIC) → `{"@context": ["https://www.w3.org/ns/did/v1"],
     "id": did, "keyAgreement": [...]}` (the encryption key once set); unknown → 404;
     `deleted` → 410.
+  - `pseudonym(conn, identity_id) -> str | None` in `repo.py`: HMAC-SHA256(secret,
+    identity_id) hex; every audit record identity writes about a person sets
+    `subject_pseudonym` with it and leaves `resource_id` empty.
   - `POST /internal/v1/identities` (INTERNAL, services `authentication`,
     `business-profile`) `{"kind"}` → 201 `{"id", "did", "kind"}`. Creates the pseudonym
     secret in the same transaction. Emits `user.registered` `{"identity_id"}` for users,
-    else `identity.created` `{"identity_id", "kind"}`. Audit `identity.created`.
+    else `identity.created` `{"identity_id", "kind"}`. Audit `identity.created`
+    (`subject_pseudonym` set, no identity id in the record).
   - `GET /internal/v1/identities/{id}` (INTERNAL) → `{"id", "kind", "did", "status"}`.
   - `POST /internal/v1/pseudonyms:compute` (INTERNAL) `{"identity_ids": [≤100]}` →
     `{"pseudonyms": {id: hex | null}}` = HMAC-SHA256(secret, id); null if unknown.
@@ -276,6 +349,9 @@ tests build the app on `pg.create_database()` + `apply_migrations` with `MemoryK
   - `test_platform_did_document_and_identity_did_document`;
   - `test_did_document_unknown_404_and_deleted_410`;
   - `test_pseudonym_is_hmac_of_secret_stable_and_per_identity`;
+  - `test_identity_audit_records_use_pseudonym_not_id`: the `identity.created` record's
+    `subject_pseudonym` equals the computed pseudonym, and the new id appears nowhere in
+    it;
   - `test_internal_create_only_from_allowed_services`: `probe` → 403, no token → 401;
   - `test_me_requires_token_and_returns_own_identity`;
   - `test_encryption_key_set_and_published`;
@@ -860,6 +936,9 @@ tests build the app on `pg.create_database()` + `apply_migrations` with `MemoryK
 - Produces:
   - `services.conf`: `events`, `audit`, `identity` (8101), `authentication` (8102),
     `gateway`, in that order.
+  - E2E `test_register_with_otp_and_read_identity` also checks that the chain rows of
+    the new user carry no personal fields (they are in `audit_personal`), and that
+    `/internal/v1/audit/verify` reports both checks ok.
   - E2E `platform` fixture: adds `identity` and `authentication` processes and their
     databases, and sets `AALAI_AUTH_ISSUER=http://127.0.0.1:9100` for every process.
   - `test_service_boundaries.py`: an AST scan of every `services/*/aalai_*` and
