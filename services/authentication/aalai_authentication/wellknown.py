@@ -20,7 +20,7 @@ JWKS_PATH = "/.well-known/jwks.json"
 
 
 def token_endpoint(issuer: str) -> str:
-    """The token endpoint's URL: what a client assertion's ``aud`` must name."""
+    """The token endpoint's URL. A client assertion's ``aud`` is the issuer instead (``client_auth``)."""
     return issuer.rstrip("/") + TOKEN_PATH
 
 

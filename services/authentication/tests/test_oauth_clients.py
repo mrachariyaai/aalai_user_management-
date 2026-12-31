@@ -6,6 +6,7 @@ import jwt
 from cryptography.hazmat.primitives.asymmetric import ec
 
 from aalai_authentication.sessions import rotate
+from aalai_common.access import AccessClass, StaticAuthz, access
 from aalai_common.context import RequestContext
 from aalai_common.ids import new_id
 from aalai_common.tokens import JwksCache, Principal, SessionRevocations, TokenVerifier
@@ -14,6 +15,9 @@ from aalai_common.uow import unit_of_work
 from oauth_helpers import (ASSERTION_TYPE, assertion, audits, authorize, bearer, claims, client_auth, exchange,
                            issued_code, keypair, oauth_error, pkce, platform_error, revoked, rows, session,
                            signed_in_to, token, token_endpoint)
+
+
+MFA = ("otp", "totp", "mfa")
 
 
 def _confidential(env):
@@ -61,15 +65,16 @@ def test_confidential_client_requires_valid_private_key_jwt(env):
         "a client secret": {"client_secret": "s3cret", **client_auth(sign())},
         "another key": client_auth(assertion(env, other_key, cid)),
         "ES384": client_auth(assertion(env, p384, cid, alg="ES384")),
-        "HS256": client_auth(jwt.encode({"iss": cid, "sub": cid, "aud": token_endpoint(env)}, "k" * 32,
+        "HS256": client_auth(jwt.encode({"iss": cid, "sub": cid, "aud": env["settings"].auth_issuer}, "k" * 32,
                                         algorithm="HS256")),
-        "unsigned": client_auth(jwt.encode({"iss": cid, "sub": cid, "aud": token_endpoint(env)}, None,
+        "unsigned": client_auth(jwt.encode({"iss": cid, "sub": cid, "aud": env["settings"].auth_issuer}, None,
                                            algorithm="none")),
         "another iss": client_auth(sign(iss=new_id("app"))),
         "another sub": client_auth(sign(sub=new_id("app"))),
         "no sub": client_auth(sign(sub=None)),
-        "the issuer as aud": client_auth(sign(aud=env["settings"].auth_issuer)),
-        "a forged host's aud": client_auth(sign(aud="http://evil.example/v1/oauth/token")),
+        "the token endpoint as aud": client_auth(sign(aud=token_endpoint(env))),
+        "an aud array": client_auth(sign(aud=[env["settings"].auth_issuer])),
+        "a forged host's aud": client_auth(sign(aud="http://evil.example")),
         "no aud": client_auth(sign(aud=None)),
         "expired": client_auth(sign(exp_in=-1)),
         "too long-lived": client_auth(sign(exp_in=360)),
@@ -87,7 +92,7 @@ def test_confidential_client_requires_valid_private_key_jwt(env):
         "/v1/oauth/token", headers={"Host": "evil.example", "X-Forwarded-Host": "evil.example"},
         data={"grant_type": "authorization_code", "code": code, "redirect_uri": ledger["redirect_uris"][0],
               "client_id": cid, "code_verifier": verifier,
-              **client_auth(sign(aud="http://evil.example/v1/oauth/token"))})
+              **client_auth(sign(aud="http://evil.example"))})
     assert oauth_error(forged) == (401, "invalid_client")
     assert rows(env, "select 1 from sessions where client_id = :c", c=cid) == []  # the code is not used up
 
@@ -102,6 +107,38 @@ def test_confidential_client_requires_valid_private_key_jwt(env):
     left_out = token(env, grant_type="refresh_token", refresh_token=again.json()["refresh_token"],
                      **client_auth(sign()))
     assert left_out.status_code == 200, left_out.text
+
+
+def test_client_assertion_aud_array_rejected(env):
+    """``aud`` is one string: an array is refused even when it names this issuer, or the token endpoint."""
+    key, agent = _agent(env)
+    issuer, cid = env["settings"].auth_issuer, agent["client_id"]
+    for aud in ([issuer], [issuer, "https://other-as.example"], [token_endpoint(env), issuer],
+                [token_endpoint(env)], []):
+        signed = assertion(env, key, cid, aud=aud)
+        assert oauth_error(token(env, grant_type="client_credentials", client_id=cid, **client_auth(signed))) == \
+            (401, "invalid_client"), aud
+    assert rows(env, "select 1 from sessions where identity_id = :c", c=cid) == []
+
+
+def test_client_assertion_aud_token_endpoint_rejected(env):
+    """The token endpoint's URL is not the audience: only the issuer identifier is (RFC 7523 bis)."""
+    key, agent = _agent(env)
+    cid = agent["client_id"]
+    for aud in (token_endpoint(env), token_endpoint(env) + "/", env["settings"].auth_issuer + "/"):
+        signed = assertion(env, key, cid, aud=aud)
+        assert oauth_error(token(env, grant_type="client_credentials", client_id=cid, **client_auth(signed))) == \
+            (401, "invalid_client"), aud
+
+
+def test_client_assertion_aud_issuer_accepted(env):
+    key, agent = _agent(env)
+    cid, issuer = agent["client_id"], env["settings"].auth_issuer
+    assert issuer == env["client"].get("/.well-known/openid-configuration").json()["issuer"]
+    signed = assertion(env, key, cid, aud=issuer)
+    resp = token(env, grant_type="client_credentials", client_id=cid, **client_auth(signed))
+    assert resp.status_code == 200, resp.text
+    assert claims(resp.json()["access_token"])["sub"] == cid
 
 
 def test_client_assertion_jti_replay_rejected(env):
@@ -301,3 +338,49 @@ def test_application_token_cannot_authorize_or_manage_sessions(env):
     other_sid = claims(other["access_token"])["sid"]
     assert c.delete(f"/v1/auth/sessions/{other_sid}", headers=person["auth"]).status_code == 204
     assert session(env, other_sid)["revoke_reason"] == "user_revoked"
+
+
+class _RecordingAuthz(StaticAuthz):
+    def __init__(self, rules):
+        super().__init__(rules)
+        self.asked = []
+
+    def check(self, principal, permission, tenant_id, resource=None):
+        self.asked.append(principal.sub)
+        return super().check(principal, permission, tenant_id, resource)
+
+
+def test_application_bound_token_reaches_only_opted_in_routes(env, monkeypatch):
+    """A person's token held by an application reaches userinfo and logout only: every other SELF, TENANT
+    or PLATFORM route refuses it, even when the person signed in with MFA. A client's own token is itself."""
+    app, c, person = env["app"], env["client"], env["sign_in"](amr=MFA)
+    shop = env["identity"].add_client()
+    app_token = signed_in_to(env, person, shop)["access_token"]
+    assert claims(app_token)["amr"] == list(MFA) and claims(app_token)["client_id"] == shop["client_id"]
+    key, agent = _agent(env)
+    agent_token = _client_credentials(env, agent, key).json()["access_token"]
+    assert claims(agent_token)["sub"] == claims(agent_token)["client_id"] == agent["client_id"]
+
+    def own(ctx: RequestContext = access(AccessClass.SELF)):
+        return {"sub": ctx.principal.sub}
+
+    def admin(ctx: RequestContext = access(AccessClass.PLATFORM, "platform.probe.read")):
+        return {"ok": True}
+
+    app.add_api_route("/v1/probe/self", own, methods=["GET"])
+    app.add_api_route("/v1/probe/platform", admin, methods=["GET"])
+    authz = _RecordingAuthz({(person["identity_id"], None): {"platform.probe.read"}})
+    monkeypatch.setattr(app.state, "authz", authz, raising=False)
+
+    assert c.get("/v1/probe/platform", headers=person["auth"]).status_code == 200  # the person, with MFA
+    assert platform_error(c.get("/v1/probe/platform", headers=bearer(app_token))) == (403, "user_required")
+    assert authz.asked == [person["identity_id"]]  # the application's token never reached it
+    assert c.get("/v1/probe/self", headers=person["auth"]).json() == {"sub": person["identity_id"]}
+    assert platform_error(c.get("/v1/probe/self", headers=bearer(app_token))) == (403, "user_required")
+    assert c.get("/v1/probe/self", headers=bearer(agent_token)).json() == {"sub": agent["client_id"]}
+
+    # The two routes that opt in.
+    info = c.get("/v1/oauth/userinfo", headers=bearer(app_token))
+    assert info.status_code == 200 and set(info.json()) == {"sub", "aalai_did"}
+    assert c.post("/v1/auth/logout", headers=bearer(app_token)).status_code == 204
+    assert revoked(env, claims(app_token)["sid"]) and not revoked(env, person["session_id"])

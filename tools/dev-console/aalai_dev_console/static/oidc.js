@@ -55,22 +55,23 @@ async function authorize(fields) {
   $("oidc-exchange-form").elements.code.value = query.get("code") || "";
 }
 
-async function tokenEndpoint() {
+async function platformIssuer() {
   const call = { target: "gateway", method: "GET", path: "/.well-known/openid-configuration", body: null, as: null };
   const { resp, data } = await fetchJson("/api/call", {
     method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(call),
   });
   if (!resp.ok || data.status !== 200) throw new Error("the OpenID discovery document could not be fetched");
-  return data.body.token_endpoint;
+  return data.body.issuer;
 }
 
 // private_key_jwt (RFC 7523): signed with the key made on the Applications & agents tab, whose private key never
-// leaves this page. Its audience is the token endpoint the discovery document names.
+// leaves this page. Its audience is exactly AALAI's issuer identifier, the discovery document's "issuer", as one
+// string: AALAI refuses an array, and the token endpoint's URL.
 async function clientAssertion(clientId) {
   if (!proofKeys) throw new Error("make a key pair first (the Applications & agents tab)");
   const now = Math.floor(Date.now() / 1000);
   const header = { alg: "ES256", typ: "JWT" };
-  const payload = { iss: clientId, sub: clientId, aud: await tokenEndpoint(), iat: now,
+  const payload = { iss: clientId, sub: clientId, aud: await platformIssuer(), iat: now,
                     exp: now + CLIENT_ASSERTION_LIFETIME_S, jti: randomString(16) };
   const input = `${encodeSegment(header)}.${encodeSegment(payload)}`;
   const signature = await crypto.subtle.sign(

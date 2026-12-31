@@ -7,7 +7,8 @@ from fastapi.testclient import TestClient
 from pydantic import BaseModel
 from sqlalchemy import text
 
-from aalai_common.access import AccessClass, ServiceAuthz, StaticAuthz, access, unclassified_routes
+from aalai_common.access import (AccessClass, ServiceAuthz, StaticAuthz, access, is_application_bound,
+                                 unclassified_routes)
 from aalai_common.app import create_service
 from aalai_common.config import ServiceSettings
 from aalai_common.context import RequestContext
@@ -21,6 +22,7 @@ from aalai_common.uow import platform_unit_of_work, unit_of_work
 
 TEN_A = "ten_01JAAAAAAAAAAAAAAAAAAAAAAA"
 TEN_B = "ten_01JBBBBBBBBBBBBBBBBBBBBBBB"
+APP = "app_01JCCCCCCCCCCCCCCCCCCCCCCC"  # an application holding a person's token
 
 
 class Body(BaseModel):
@@ -240,6 +242,9 @@ def test_service_authz_caches_decisions():
     for _ in range(3):
         assert authz.check(Principal(sub="usr_A"), "probe.read", TEN_A).allow
     assert len(calls) == 1
+    # A route that opts in to application tokens asks again for one: the person's answer is not the app's.
+    assert authz.check(Principal(sub="usr_A", client_id=APP), "probe.read", TEN_A).allow
+    assert len(calls) == 2
 
 
 def test_mutation_without_handler_audit_is_audited_by_middleware(env):
@@ -443,6 +448,87 @@ def test_platform_route_requires_mfa_amr(env, monkeypatch):
         [("denied", "mfa_required", "usr_ADMIN")] * 3
     assert c.get("/v1/probe/platform", headers=_auth(env, "usr_ADMIN", amr=MFA)).status_code == 200
     assert len(checks) == 1
+
+
+def _spy_on_authz(env, monkeypatch) -> list:
+    checks = []
+    authz = env["app"].state.authz
+    original = authz.check
+
+    def spy(*args, **kwargs):
+        checks.append(args)
+        return original(*args, **kwargs)
+
+    monkeypatch.setattr(authz, "check", spy)
+    return checks
+
+
+def test_application_bound_token_refused_on_self_tenant_platform(env, monkeypatch):
+    """A person's token held by an application (``client_id`` or ``azp`` not the subject) is not the
+    person: SELF, TENANT and PLATFORM routes refuse it before anything else, MFA or not."""
+    checks, c = _spy_on_authz(env, monkeypatch), env["client"]
+    refused = [
+        ("/v1/probe/me", _auth(env, "usr_ALICE", client_id=APP, amr=MFA)),
+        ("/v1/probe/me", _auth(env, "usr_ALICE", azp=APP)),
+        ("/v1/probe/tenant", {**_auth(env, "usr_ALICE", client_id=APP, azp=APP), "X-AALAI-Tenant": TEN_A}),
+        ("/v1/probe/platform", _auth(env, "usr_ADMIN", client_id=APP, azp=APP, amr=MFA)),
+        ("/v1/probe/platform", _auth(env, "usr_ADMIN", client_id=APP)),  # before the MFA check too
+    ]
+    for path, headers in refused:
+        r = c.get(path, headers=headers)
+        assert r.status_code == 403 and r.json()["error"]["code"] == "user_required", (path, r.text)
+    assert checks == []  # authz is never asked about an application's token
+    assert [(a["result"], a["reason"]) for a in _audits(env)] == [("denied", "user_required")] * len(refused)
+    # The same people, with their own tokens, pass.
+    assert c.get("/v1/probe/me", headers=_auth(env, "usr_ALICE")).status_code == 200
+    assert c.get("/v1/probe/tenant", headers={**_auth(env, "usr_ALICE"), "X-AALAI-Tenant": TEN_A}).status_code == 200
+    assert c.get("/v1/probe/platform", headers=_auth(env, "usr_ADMIN", amr=MFA)).status_code == 200
+
+
+def test_route_opt_in_accepts_application_bound_token(env):
+    app, c = env["app"], env["client"]
+
+    def mine(ctx: RequestContext = access(AccessClass.SELF, application_tokens=True)):
+        return {"sub": ctx.principal.sub, "client_id": ctx.principal.client_id}
+
+    def tenant(ctx: RequestContext = access(AccessClass.TENANT, "probe.read", application_tokens=True)):
+        return {"tenant": ctx.tenant_id}
+
+    def platform(ctx: RequestContext = access(AccessClass.PLATFORM, "platform.probe.read",
+                                              application_tokens=True)):
+        return {"ok": True}
+
+    for path, route in (("/v1/probe/apps/me", mine), ("/v1/probe/apps/tenant", tenant),
+                        ("/v1/probe/apps/platform", platform)):
+        app.add_api_route(path, route, methods=["GET"])
+    assert unclassified_routes(app) == []
+    bound = _auth(env, "usr_ALICE", client_id=APP)
+    assert c.get("/v1/probe/apps/me", headers=bound).json() == {"sub": "usr_ALICE", "client_id": APP}
+    assert c.get("/v1/probe/apps/tenant", headers={**bound, "X-AALAI-Tenant": TEN_A}).status_code == 200
+    # Opting in waives only the application check: the class's own rules still hold.
+    assert c.get("/v1/probe/apps/tenant", headers={**bound, "X-AALAI-Tenant": TEN_B}).status_code == 403
+    admin = c.get("/v1/probe/apps/platform", headers=_auth(env, "usr_ADMIN", client_id=APP))
+    assert admin.status_code == 403 and admin.json()["error"]["code"] == "mfa_required"
+    assert c.get("/v1/probe/apps/platform", headers=_auth(env, "usr_ADMIN", client_id=APP, amr=MFA)).status_code == 200
+    # Only routes that refuse application tokens can opt in.
+    for cls in (AccessClass.PUBLIC, AccessClass.INTERNAL, AccessClass.CONSENT):
+        with pytest.raises(ValueError):
+            access(cls, application_tokens=True)
+
+
+def test_client_own_token_is_not_application_bound(env):
+    """An agent's or application's own token (client credentials: ``client_id`` = ``sub``) is the client
+    itself, not a person's token held by someone else."""
+    from aalai_common.tokens import Principal
+    c = env["client"]
+    agent, own_app = "agt_01JDDDDDDDDDDDDDDDDDDDDDDD", APP
+    for sub, kind in ((agent, "agent"), (own_app, "application")):
+        r = c.get("/v1/probe/me", headers=_auth(env, sub, kind=kind, client_id=sub, azp=sub))
+        assert r.status_code == 200 and r.json() == {"sub": sub}, r.text
+    assert not is_application_bound(Principal(sub="usr_ALICE"))
+    assert not is_application_bound(Principal(sub=agent, kind="agent", client_id=agent))
+    assert is_application_bound(Principal(sub="usr_ALICE", client_id=APP))
+    assert is_application_bound(Principal(sub=agent, kind="agent", client_id=APP))  # another client's
 
 
 class _DownKV(MemoryKV):

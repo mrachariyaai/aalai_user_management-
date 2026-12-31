@@ -1,7 +1,8 @@
 """Refreshing tokens, signing out, and a person's own sessions.
 
 Listing and ending a person's sessions is for the person alone (``logins.direct_user``): an
-application holding a token of theirs may only sign itself out.
+application holding a token of theirs may only sign itself out (``logout`` opts in to application
+tokens).
 """
 from __future__ import annotations
 
@@ -60,7 +61,7 @@ def refresh_tokens(request: Request, body: RefreshBody | None = None,
 
 
 @router.post("/v1/auth/logout", status_code=204)
-def logout(request: Request, ctx: RequestContext = access(AccessClass.SELF)):
+def logout(request: Request, ctx: RequestContext = access(AccessClass.SELF, application_tokens=True)):
     state, sid = request.app.state, ctx.principal.sid
     with unit_of_work(state.db, ctx) as uow:
         if sid and _live_session_of(uow.conn, sid, ctx.principal.sub) \

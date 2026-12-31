@@ -173,8 +173,10 @@ def test_oidc_tab_runs_the_code_flow_and_client_credentials():
     for used in ("crypto.getRandomValues", 'crypto.subtle.digest("SHA-256"', 'code_challenge_method: "S256"',
                  'mine("POST", "/v1/oauth/authorize"', "/v1/oauth/token", "form:", 'grant_type: "authorization_code"',
                  "/v1/oauth/userinfo", 'grant_type: "client_credentials"', "proofKeys.privateKey",
-                 "urn:ietf:params:oauth:client-assertion-type:jwt-bearer", "token_endpoint", "textContent"):
+                 "urn:ietf:params:oauth:client-assertion-type:jwt-bearer", "data.body.issuer", "textContent"):
         assert used in script, used
+    # A client assertion's audience is the issuer identifier, from discovery; never the token endpoint's URL.
+    assert "aud: await platformIssuer()" in script and "token_endpoint" not in script
     assert "innerHTML" not in script and "eval(" not in script
     app = (static / "app.js").read_text()
     assert "if (request.form) call.form = request.form;" in app  # makeCall passes a form through

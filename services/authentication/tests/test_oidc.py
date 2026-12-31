@@ -13,9 +13,9 @@ from jwt.algorithms import ECAlgorithm
 from aalai_common.errors import Unauthorized
 from aalai_common.ids import new_id
 
-from oauth_helpers import (CODE_RESPONSE, ID_TOKEN_CLAIMS, REDIRECT, audits, authorize, bearer, claims, events,
-                           exchange, issued_code, oauth_error, pkce, platform_error, revoked, rows, session,
-                           sha256_hex, signed_in_to, token)
+from oauth_helpers import (CODE_RESPONSE, ID_TOKEN_CLAIMS, REDIRECT, assertion, audits, authorize, bearer, claims,
+                           client_auth, events, exchange, issued_code, keypair, oauth_error, pkce, platform_error,
+                           revoked, rows, session, sha256_hex, signed_in_to, token)
 
 FORM = {"Content-Type": "application/x-www-form-urlencoded"}
 
@@ -402,12 +402,31 @@ def test_oauth_records_carry_no_codes_tokens_or_personal_values(env, caplog):
     refreshed = token(env, grant_type="refresh_token", refresh_token=tokens["refresh_token"],
                       client_id=shop["client_id"]).json()
     assert oauth_error(exchange(env, shop, tokens["code"], tokens["verifier"])) == (400, "invalid_grant")
+    # A confidential application and an agent authenticate with client assertions; the agent's is replayed.
+    ledger_key, ledger_jwk = keypair()
+    ledger = env["identity"].add_client(client_type="confidential", jwks=[ledger_jwk])
+    signed = [assertion(env, ledger_key, ledger["client_id"])]
+    confidential = signed_in_to(env, person, ledger, key=ledger_key)
+    ledger_refreshed = token(env, grant_type="refresh_token", refresh_token=confidential["refresh_token"],
+                             client_id=ledger["client_id"], **client_auth(signed[0])).json()
+    agent_key, agent_jwk = keypair()
+    agent = env["identity"].add_agent(jwk=agent_jwk)
+    signed += [assertion(env, agent_key, agent["client_id"])]
+    agent_token = token(env, grant_type="client_credentials", client_id=agent["client_id"],
+                        **client_auth(signed[-1])).json()
+    replayed = token(env, grant_type="client_credentials", client_id=agent["client_id"], **client_auth(signed[-1]))
+    assert oauth_error(replayed) == (401, "invalid_client")
     stored = json.dumps(rows(env, "select type, data from event_outbox"), default=str)
     secrets_ = [tokens["code"], tokens["verifier"], tokens["access_token"], tokens["id_token"],
                 tokens["refresh_token"], refreshed["access_token"], refreshed["refresh_token"], "state-Zq9",
-                "nonce-Zq9"]
+                "nonce-Zq9", confidential["code"], confidential["verifier"], confidential["access_token"],
+                confidential["refresh_token"], ledger_refreshed["access_token"], ledger_refreshed["refresh_token"],
+                agent_token["access_token"]]
+    for one in signed:  # each assertion, its signature and its jti
+        secrets_ += [one, one.rsplit(".", 1)[1], claims(one)["jti"]]
+    sessions = json.dumps(rows(env, "select * from sessions"), default=str)
     for secret in secrets_:
-        assert secret not in stored and secret not in caplog.text
+        assert secret not in stored and secret not in caplog.text and secret not in sessions
     for audit in events(env, "audit.recorded"):
         assert audit["resource_id"] != person["identity_id"], audit["action"]
         assert person["identity_id"] not in json.dumps(audit["details"]), audit["action"]

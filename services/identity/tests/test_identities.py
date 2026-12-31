@@ -256,3 +256,36 @@ def test_platform_did_key_created_once_with_0600(tmp_path):
 
 def test_all_routes_classified(env):
     assert unclassified_routes(env["app"]) == []
+
+
+def test_application_bound_token_cannot_use_identity_me_routes(env):
+    """A person's token held by an application is not the person: none of their own-account routes
+    takes it, even from an MFA sign-in, and nothing of theirs changes."""
+    c, svc = env["client"], env["service_auth"]("authentication")
+    person = env["create"]()
+    pid, own = person["id"], env["user_auth"](person["id"])
+    for value in ("a@example.com", "b@example.com"):
+        resp = c.post(f"/internal/v1/identities/{pid}/identifiers", json={"type": "email", "value": value},
+                      headers=svc)
+        assert resp.status_code < 300, resp.text
+    device = c.post(f"/internal/v1/identities/{pid}/devices:touch", json={}, headers=svc).json()["device_id"]
+    credential = c.get("/v1/identity/me", headers=own).json()["identifiers"][0]["id"]
+    app_id = new_id("app")
+    bound = {"Authorization": "Bearer " + env["issuer"].token(pid, client_id=app_id, azp=app_id,
+                                                               amr=["otp", "totp", "mfa"])}
+    calls = [("GET", "/v1/identity/me", None), ("GET", "/v1/identity/me/devices", None),
+             ("DELETE", f"/v1/identity/me/identifiers/{credential}", None),
+             ("DELETE", f"/v1/identity/me/devices/{device}", None),
+             ("PUT", "/v1/identity/me/encryption-key", {"jwk": _jwk()}),
+             ("GET", "/v1/identity/me/credentials", None), ("GET", "/v1/identity/me/card", None)]
+    events = len(_rows(env, "select 1 from event_outbox"))
+    for method, path, body in calls:
+        resp = c.request(method, path, json=body, headers=bound)
+        assert resp.status_code == 403, (method, path, resp.text)
+        assert resp.json()["error"]["code"] == "user_required", (method, path)
+    assert len(c.get("/v1/identity/me", headers=own).json()["identifiers"]) == 2
+    assert [d["id"] for d in c.get("/v1/identity/me/devices", headers=own).json()] == [device]
+    assert c.get(f"/id/{_ulid(pid)}/did.json").json()["keyAgreement"] == []
+    stored = _rows(env, "select type, data from event_outbox order by seq")[events:]
+    assert {r.type for r in stored} == {"audit.recorded"}  # only the request audit's denials
+    assert {r.data["reason"] for r in stored} == {"user_required"}

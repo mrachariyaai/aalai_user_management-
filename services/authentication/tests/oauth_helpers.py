@@ -113,6 +113,7 @@ def exchange(env, app: dict, code: str, verifier: str, *, client=None, **over):
 
 
 def token_endpoint(env) -> str:
+    """The token endpoint's URL: not a client assertion's audience (the issuer identifier is)."""
     return env["settings"].auth_issuer + "/v1/oauth/token"
 
 
@@ -120,8 +121,8 @@ def assertion(env, key, client_id: str, *, exp_in: int = 60, alg: str = "ES256",
               **over) -> str:
     """A private_key_jwt client assertion; ``None`` in ``over`` drops a claim."""
     now = int(env["clock"]())
-    payload = {"iss": client_id, "sub": client_id, "aud": token_endpoint(env), "exp": now + exp_in, "iat": now,
-               "jti": new_ulid(), **over}
+    payload = {"iss": client_id, "sub": client_id, "aud": env["settings"].auth_issuer, "exp": now + exp_in,
+               "iat": now, "jti": new_ulid(), **over}
     return jwt.encode({k: v for k, v in payload.items() if v is not None}, key, algorithm=alg, headers=headers)
 
 

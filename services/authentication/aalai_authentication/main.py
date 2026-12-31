@@ -37,7 +37,6 @@ from .settings import AuthSettings
 from .tokens import TokenIssuer
 from .totp import TOTP_KEY_LABEL, Totp
 from .wellknown import router as wellknown_router
-from .wellknown import token_endpoint
 
 SWEEP_INTERVAL_S = 60
 
@@ -98,7 +97,8 @@ def build_app(settings: AuthSettings, *, kv: KV | None = None, clock: Callable[[
     app.state.recovery_codes = RecoveryCodes(master.derive(RECOVERY_CODE_KEY_LABEL))
     app.state.recovery_limits = RecoveryLimits(app.state.kv, index_key, clock)
     app.state.oauth_codes = AuthorizationCodes(app.state.kv, clock)
-    app.state.client_auth = ClientAuthenticator(app.state.kv, token_endpoint(settings.auth_issuer), clock)
+    # A client assertion's audience is the issuer identifier, exactly.
+    app.state.client_auth = ClientAuthenticator(app.state.kv, settings.auth_issuer, clock)
     app.state.otp_sender = otp_sender or DevInboxSender(
         app.state.kv, FieldCipher(master.derive(INBOX_KEY_LABEL)), index_key, clock)
     if isinstance(app.state.otp_sender, DevInboxSender):

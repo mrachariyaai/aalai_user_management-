@@ -1,4 +1,11 @@
-"""Route access classes. Every route declares exactly one; a test proves none is missing."""
+"""Route access classes. Every route declares exactly one; a test proves none is missing.
+
+A person's token issued to an application (``client_id`` naming a client other than the subject) is
+the application's, not the person's: SELF, TENANT and PLATFORM routes refuse it with 403
+``user_required`` unless the route opts in with ``application_tokens=True``. A client's own token
+(client credentials: ``client_id`` = ``sub``) is the client itself and is not refused. CONSENT is
+left to the Consent Manager (Plan 6); PUBLIC and INTERNAL routes take no person's token.
+"""
 from __future__ import annotations
 
 import enum
@@ -25,6 +32,15 @@ class AccessClass(str, enum.Enum):
     CONSENT = "consent"
     PLATFORM = "platform"
     INTERNAL = "internal"
+
+
+# The classes that refuse an application's token unless the route opts in.
+PERSON_CLASSES = frozenset({AccessClass.SELF, AccessClass.TENANT, AccessClass.PLATFORM})
+
+
+def is_application_bound(principal: Principal) -> bool:
+    """Whether this is someone's token held by an application: issued to a client other than the subject."""
+    return principal.client_id is not None and principal.client_id != principal.sub
 
 
 class Decision(BaseModel):
@@ -58,7 +74,8 @@ class ServiceAuthz:
         self.ttl_s = ttl_s
 
     def check(self, principal, permission, tenant_id, resource=None):
-        key = f"authz:{principal.sub}:{principal.act or '-'}:{tenant_id or '-'}:{permission}"
+        key = (f"authz:{principal.sub}:{principal.act or '-'}:{principal.client_id or '-'}:{tenant_id or '-'}"
+               f":{permission}")
         if resource is None:
             cached = self.kv.get(key)
             if cached is not None:
@@ -83,12 +100,16 @@ def _bearer(request: Request) -> str | None:
 
 
 class _AccessDep:
-    def __init__(self, cls: AccessClass, permission: str | None, services: tuple[str, ...]):
+    def __init__(self, cls: AccessClass, permission: str | None, services: tuple[str, ...],
+                 application_tokens: bool = False):
         if cls in (AccessClass.TENANT, AccessClass.PLATFORM) and not permission:
             raise ValueError(f"{cls.value} routes need a permission")
+        if application_tokens and cls not in PERSON_CLASSES:
+            raise ValueError(f"{cls.value} routes cannot opt in to application tokens")
         self.cls = cls
         self.permission = permission
         self.services = set(services)
+        self.application_tokens = application_tokens
 
     def __call__(self, request: Request) -> RequestContext:
         ctx: RequestContext = request.state.ctx
@@ -107,6 +128,8 @@ class _AccessDep:
         if not token:
             raise Unauthorized("unauthenticated", "Sign-in required")
         ctx.principal = request.app.state.verifier.verify(token)
+        if self.cls in PERSON_CLASSES and not self.application_tokens and is_application_bound(ctx.principal):
+            raise Forbidden("user_required", "Only a signed-in person may do this, not an application")
         if self.cls is AccessClass.TENANT:
             tenant = request.headers.get(TENANT_HEADER)
             if not tenant or not is_valid_id(tenant, "ten"):
@@ -126,9 +149,14 @@ class _AccessDep:
             raise Forbidden("forbidden", "Not permitted", details={"reason": decision.reason})
 
 
-def access(cls: AccessClass, permission: str | None = None, *, services: tuple[str, ...] = ()):
-    """Declare a route's access class. Returns the RequestContext as a dependency value."""
-    return Depends(_AccessDep(cls, permission, services))
+def access(cls: AccessClass, permission: str | None = None, *, services: tuple[str, ...] = (),
+           application_tokens: bool = False):
+    """Declare a route's access class. Returns the RequestContext as a dependency value.
+
+    ``application_tokens=True`` lets a SELF, TENANT or PLATFORM route take a person's token held by an
+    application (``is_application_bound``); every other such route refuses one, 403 ``user_required``.
+    """
+    return Depends(_AccessDep(cls, permission, services, application_tokens))
 
 
 def _access_deps(dependant) -> list[_AccessDep]:

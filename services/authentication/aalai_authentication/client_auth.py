@@ -2,11 +2,13 @@
 
 A confidential application or an agent authenticates with ``private_key_jwt``: a JWS assertion
 signed with a key it registered with identity (``get_client``'s ``jwks``). The assertion must be
-ES256 (no other algorithm is tried), with ``iss`` = ``sub`` = the client id, ``aud`` naming the token
-endpoint's URL as settings make it (never from a request header), an ``exp`` in the future and at
-most ``MAX_ASSERTION_LIFETIME_S`` (300 s) ahead by this service's clock, an ``nbf`` (if any) passed,
-and a ``jti`` never seen from that client: each ``jti`` is held in the KV until the assertion
-expires, so an assertion works once. A public application authenticates with nothing: it proves the
+ES256 (no other algorithm is tried), with ``iss`` = ``sub`` = the client id, ``aud`` exactly the
+issuer identifier (``settings.auth_issuer``, never from a request header) as a single string: no
+array, and not the token endpoint's URL, so that an assertion made for another server, or naming
+several, is never taken here. ``exp`` must be in the future and at most
+``MAX_ASSERTION_LIFETIME_S`` (300 s) ahead by this service's clock, ``nbf`` (if any) passed, and the
+``jti`` never seen from that client: each ``jti`` is held in the KV until the assertion expires, so
+an assertion works once. A public application authenticates with nothing: it proves the
 code is its own with PKCE, and an assertion from one is refused, as is a client secret from anyone.
 
 Every failure is 401 ``invalid_client``; assertions never reach logs, events, audit records or errors.
@@ -65,7 +67,7 @@ def _keys(client: dict) -> list:
 class ClientAuthenticator:
     def __init__(self, kv: KV, audience: str, clock: Callable[[], float]):
         self.kv = OAuthKV(kv)
-        self.audience = audience  # the token endpoint's URL
+        self.audience = audience  # the issuer identifier
         self.clock = clock
 
     def authenticate(self, client: dict, params: dict[str, str]) -> None:
@@ -96,8 +98,8 @@ class ClientAuthenticator:
             try:
                 # Times are checked below, by this service's clock.
                 claims = jwt.decode(assertion, key, algorithms=["ES256"], audience=self.audience, issuer=client_id,
-                                    options={"require": ["iss", "sub", "aud", "exp", "jti"], "verify_exp": False,
-                                             "verify_nbf": False, "verify_iat": False})
+                                    options={"require": ["iss", "sub", "aud", "exp", "jti"], "strict_aud": True,
+                                             "verify_exp": False, "verify_nbf": False, "verify_iat": False})
             except jwt.InvalidSignatureError:
                 continue  # another of its keys may have signed it
             except jwt.PyJWTError:
@@ -109,6 +111,8 @@ class ClientAuthenticator:
     def _check(self, claims: dict, client_id: str) -> None:
         now, exp, nbf, jti = self.clock(), claims["exp"], claims.get("nbf"), claims["jti"]
         if claims["sub"] != client_id:
+            raise _refused()
+        if not isinstance(claims["aud"], str) or claims["aud"] != self.audience:  # as strict_aud has it
             raise _refused()
         if type(exp) not in (int, float) or not now < exp <= now + MAX_ASSERTION_LIFETIME_S:
             raise _refused()

@@ -14,7 +14,9 @@
   ``client_credentials`` gives an agent or a confidential application a token of its own, on a
   session that cannot be refreshed and ends when the token does. Confidential clients authenticate
   with ``private_key_jwt`` at every grant (``client_auth``); public ones only ever by PKCE.
-- ``GET /v1/oauth/userinfo``: the bearer's AALAI ID and DID, nothing else.
+- ``GET /v1/oauth/userinfo``: the bearer's AALAI ID and DID, nothing else. With logout, it is the
+  only route an application's token for a person reaches (``application_tokens=True``); every other
+  SELF, TENANT and PLATFORM route refuses it (``aalai_common.access``).
 
 Refusals of the two ``/v1/oauth`` endpoints an application uses are in the RFC 6749 shape
 (``{"error", "error_description", "request_id"}``): 400, 401 ``invalid_client``, and 503
@@ -347,7 +349,8 @@ GRANTS = {"authorization_code": _authorization_code, "refresh_token": _refresh_t
 
 
 @router.get(USERINFO_PATH)
-def userinfo(request: Request, ctx: RequestContext = access(AccessClass.SELF)):
+def userinfo(request: Request, ctx: RequestContext = access(AccessClass.SELF, application_tokens=True)):
+    """The bearer's AALAI ID and DID: the one SELF route, with logout, that an application's token reaches."""
     identity = request.app.state.identity.get_identity(ctx.principal.sub)
     if identity is None:
         raise NotFound()
