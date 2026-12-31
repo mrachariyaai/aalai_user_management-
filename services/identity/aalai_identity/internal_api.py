@@ -55,7 +55,12 @@ class DeviceBody(BaseModel):
     user_agent: Text | None = Field(None, max_length=512)
 
 
-class ExternalLinkBody(BaseModel):
+class ExternalKeyBody(BaseModel):  # in the body, not the path: paths are logged
+    system: str
+    external_id: Text
+
+
+class ExternalLinkBody(ExternalKeyBody):
     identity_id: Text
 
 
@@ -130,32 +135,32 @@ def touch(identity_id: str, body: DeviceBody, request: Request,
     return {"device_id": device_id, "new": True, "device_token": token}
 
 
-def _check_external_key(system: str, external_id: str) -> None:
-    if not SYSTEM_PATTERN.fullmatch(system) or len(external_id) > MAX_EXTERNAL_ID_LENGTH:
+def _check_external_key(body: ExternalKeyBody) -> None:
+    if not (SYSTEM_PATTERN.fullmatch(body.system) and 0 < len(body.external_id) <= MAX_EXTERNAL_ID_LENGTH):
         raise ValidationFailed("invalid_external_link", "The system name or external id is not valid")
 
 
-@router.put("/internal/v1/external-links/{system}/{external_id}")
-def put_external_link(system: str, external_id: str, body: ExternalLinkBody, request: Request,
-                      ctx: RequestContext = access(AccessClass.INTERNAL)):
-    _check_external_key(system, external_id)
+@router.post("/internal/v1/external-links:link")
+def link_external_id(body: ExternalLinkBody, request: Request,
+                     ctx: RequestContext = access(AccessClass.INTERNAL)):
+    _check_external_key(body)
     with unit_of_work(request.app.state.db, ctx) as uow:
         if get_identity(uow.conn, body.identity_id) is None:
             raise NotFound()
-        if add_external_link(uow.conn, system, external_id, body.identity_id):
-            uow.audit("identity.external_link.created", details={"system": system},
+        if add_external_link(uow.conn, body.system, body.external_id, body.identity_id):
+            uow.audit("identity.external_link.created", details={"system": body.system},
                       subject_pseudonym=pseudonym(uow.conn, body.identity_id))
-        elif linked_identity(uow.conn, system, external_id) != body.identity_id:
+        elif linked_identity(uow.conn, body.system, body.external_id) != body.identity_id:
             raise Conflict("already_linked", "This external id is linked to another identity")
     return {"identity_id": body.identity_id}
 
 
-@router.get("/internal/v1/external-links/{system}/{external_id}")
-def get_external_link(system: str, external_id: str, request: Request,
-                      ctx: RequestContext = access(AccessClass.INTERNAL)):
-    _check_external_key(system, external_id)
+@router.post("/internal/v1/external-links:resolve")
+def resolve_external_id(body: ExternalKeyBody, request: Request,
+                        ctx: RequestContext = access(AccessClass.INTERNAL)):
+    _check_external_key(body)
     with request.app.state.db.transaction() as conn:
-        identity_id = linked_identity(conn, system, external_id)
+        identity_id = linked_identity(conn, body.system, body.external_id)
     if identity_id is None:
         raise NotFound()
     return {"identity_id": identity_id}

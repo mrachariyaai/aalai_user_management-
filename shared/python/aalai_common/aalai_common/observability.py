@@ -43,6 +43,8 @@ def configure_logging(service_name: str, level: str = "INFO") -> None:
     root = logging.getLogger()
     root.handlers[:] = [handler]
     root.setLevel(level)
+    for name in ("httpx", "httpcore"):  # they log every outbound URL, and paths carry AALAI IDs
+        logging.getLogger(name).setLevel(logging.WARNING)
 
 
 def _header(scope, name: bytes) -> str | None:

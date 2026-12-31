@@ -53,14 +53,19 @@ def _revoke(env, identity_id: str, device_id: str):
     return env["client"].delete(f"/v1/identity/me/devices/{device_id}", headers=env["user_auth"](identity_id))
 
 
+def _links(env, method: str, body: dict, caller: str = "probe"):
+    # json.dumps escapes a lone surrogate; the client's own encoder cannot send one.
+    return env["client"].post(f"/internal/v1/external-links:{method}", content=json.dumps(body),
+                              headers={**env["service_auth"](caller), "Content-Type": "application/json"})
+
+
 def _link(env, identity_id: str, system: str = "odoo", external_id: str = EXTERNAL_ID, caller: str = "probe"):
-    return env["client"].put(f"/internal/v1/external-links/{system}/{external_id}",
-                             json={"identity_id": identity_id}, headers=env["service_auth"](caller))
+    return _links(env, "link", {"system": system, "external_id": external_id, "identity_id": identity_id},
+                  caller)
 
 
 def _resolve(env, system: str = "odoo", external_id: str = EXTERNAL_ID, caller: str = "probe"):
-    return env["client"].get(f"/internal/v1/external-links/{system}/{external_id}",
-                             headers=env["service_auth"](caller))
+    return _links(env, "resolve", {"system": system, "external_id": external_id}, caller)
 
 
 def _together(calls) -> list:
@@ -207,24 +212,31 @@ def test_external_link_idempotent_and_conflict(env, caplog):
     assert [a["subject_pseudonym"] for a in audits] == [_subject(env, mine), _subject(env, other)]
     assert all(a["resource_id"] is None and a["actor_id"] == "probe" for a in audits)
     everything = json.dumps([r.data for r in _rows(env, "select data from event_outbox")])
-    everything += "".join(r.getMessage() for r in caplog.records if r.name.startswith("aalai"))
+    everything += caplog.text
     assert EXTERNAL_ID not in everything
 
 
 def test_external_link_validation_and_access(env):
     identity_id = env["create"]()["id"]
-    for system, external_id in [("a", "x"), ("Odoo", "x"), ("1abc", "x"), ("a" * 33, "x"),
-                                ("odoo%0A", "x"), ("odoo", "x" * 201), ("odoo", "x%00")]:
+    for system, external_id in [("a", "x"), ("Odoo", "x"), ("1abc", "x"), ("a" * 33, "x"), ("odoo\n", "x"),
+                                ("odoo", ""), ("odoo", "x" * 201), ("odoo", "x\x00"), ("odoo", "x\ud800")]:
         assert _link(env, identity_id, system, external_id).status_code == 422, (system, external_id)
         assert _resolve(env, system, external_id).status_code == 422, (system, external_id)
     assert _link(env, identity_id, "a" * 32, "x" * 200).status_code == 200
     assert _link(env, identity_id, "ab", "x").status_code == 200
     assert _link(env, new_id("usr")).status_code == 404
     assert len(_rows(env, "select 1 from external_identity_links")) == 2
-    path = f"/internal/v1/external-links/odoo/{EXTERNAL_ID}"
-    assert env["client"].get(path).status_code == 401
-    assert env["client"].put(path, json={"identity_id": identity_id},
-                             headers=env["user_auth"](identity_id)).status_code == 401
+    body = {"system": "odoo", "external_id": EXTERNAL_ID, "identity_id": identity_id}
+    for path in ("/internal/v1/external-links:link", "/internal/v1/external-links:resolve"):
+        assert env["client"].post(path, json=body).status_code == 401
+        assert env["client"].post(path, json=body, headers=env["user_auth"](identity_id)).status_code == 401
+
+
+def test_external_id_may_contain_a_slash(env):
+    identity_id = env["create"]()["id"]
+    linked = _link(env, identity_id, external_id="legacy/42")
+    assert linked.status_code == 200, linked.text
+    assert _resolve(env, external_id="legacy/42").json() == {"identity_id": identity_id}
 
 
 def test_concurrent_links_of_one_external_id_never_500(env):
@@ -233,14 +245,3 @@ def test_concurrent_links_of_one_external_id_never_500(env):
         responses = _together([lambda i=i: _link(env, i, external_id=f"e{n}") for i in ids])
         assert sorted(r.status_code for r in responses) == [200] + [409] * 5
     assert len(_audits(env, "identity.external_link.")) == 3
-
-
-def test_access_log_hides_external_id(env, caplog):
-    caplog.set_level(logging.INFO)
-    for path in (f"/internal/v1/external-links/odoo/{EXTERNAL_ID}", "/v1/identity/me/devices"):
-        # The record uvicorn writes for each request.
-        logging.getLogger("uvicorn.access").info('%s - "%s %s HTTP/%s" %d',
-                                                 "127.0.0.1:1", "GET", path, "1.1", 200)
-    assert EXTERNAL_ID not in caplog.text
-    assert "/internal/v1/external-links/{system}/{external_id}" in caplog.text
-    assert "/v1/identity/me/devices" in caplog.text
