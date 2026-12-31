@@ -14,7 +14,7 @@ from sqlalchemy.exc import IntegrityError
 
 from aalai_common.errors import Conflict, ValidationFailed
 
-from .did import did_key_from_jwk, public_p256_jwk
+from .did import did_key_from_jwk, platform_did_for, public_p256_jwk, verify_key_proof
 from .repo import create_identity, set_encryption_key
 
 MAX_REDIRECT_URIS = 10
@@ -60,14 +60,18 @@ def _create_identity(conn: Connection, kind: str, id_domain: str, did: str | Non
 
 
 def register_application(conn: Connection, owner_id: str, id_domain: str, *, name: str,
-                         client_type: str, redirect_uris: list[str], jwk) -> tuple[str, str]:
+                         client_type: str, redirect_uris: list[str], jwk, key_proof,
+                         now: float) -> tuple[str, str]:
     """Create the application's identity and record; returns ``(client_id, did)``.
 
-    ``jwk`` is its ``private_key_jwt`` public key, which a confidential application must have.
+    ``jwk`` is its ``private_key_jwt`` public key, which a confidential application must have; with it
+    comes ``key_proof``, signed by that key.
     """
     _check_redirect_uris(redirect_uris)
     if jwk is not None:
         jwk = public_p256_jwk(jwk)
+        verify_key_proof(key_proof, jwk, audience=platform_did_for(id_domain), subject=owner_id,
+                         purpose="application", now=now)
     elif client_type == "confidential":
         raise ValidationFailed("jwk_required", "A confidential application needs a public key (jwk)")
     client_id, did = _create_identity(conn, "application", id_domain,
@@ -81,9 +85,11 @@ def register_application(conn: Connection, owner_id: str, id_domain: str, *, nam
 
 
 def register_agent(conn: Connection, owner_id: str, id_domain: str, *, name: str, description: str,
-                   signing_jwk, encryption_jwk) -> tuple[str, str]:
+                   signing_jwk, encryption_jwk, key_proof, now: float) -> tuple[str, str]:
     """Create the agent's identity and record; returns ``(agent_id, did)``."""
     signing_jwk, encryption_jwk = public_p256_jwk(signing_jwk), public_p256_jwk(encryption_jwk)
+    verify_key_proof(key_proof, signing_jwk, audience=platform_did_for(id_domain), subject=owner_id,
+                     purpose="agent", now=now)
     agent_id, did = _create_identity(conn, "agent", id_domain, did_key_from_jwk(signing_jwk))
     set_encryption_key(conn, agent_id, encryption_jwk)
     conn.execute(text(
@@ -109,6 +115,27 @@ def owned_application(conn: Connection, owner_id: str, client_id: str) -> dict |
     row = conn.execute(text(f"{_SELECT_APPLICATIONS} where a.id = :id and a.owner_id = :owner_id"),
                        {"id": client_id, "owner_id": owner_id}).mappings().first()
     return _application(row) if row else None
+
+
+_SELECT_AGENTS = (
+    "select g.id as agent_id, i.did, g.name, g.description, g.signing_jwk, i.status, g.created_at"
+    " from agents g join identities i on i.id = g.id")
+
+
+def _agent(row: RowMapping) -> dict:
+    return {**row, "permissions": []}  # nothing grants an agent any yet
+
+
+def owned_agents(conn: Connection, owner_id: str) -> list[dict]:
+    rows = conn.execute(text(f"{_SELECT_AGENTS} where g.owner_id = :owner_id order by g.created_at, g.id"),
+                        {"owner_id": owner_id}).mappings().all()
+    return [_agent(r) for r in rows]
+
+
+def owned_agent(conn: Connection, owner_id: str, agent_id: str) -> dict | None:
+    row = conn.execute(text(f"{_SELECT_AGENTS} where g.id = :id and g.owner_id = :owner_id"),
+                       {"id": agent_id, "owner_id": owner_id}).mappings().first()
+    return _agent(row) if row else None
 
 
 def find_client(conn: Connection, client_id: str) -> dict | None:

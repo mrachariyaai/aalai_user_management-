@@ -2,7 +2,9 @@
 import base64
 import json
 import logging
+import time
 
+import jwt
 import pytest
 from cryptography.hazmat.primitives.asymmetric import ec
 from jwt.algorithms import ECAlgorithm
@@ -17,10 +19,29 @@ BASE58 = "123456789ABCDEFGHJKLMNPQRSTUVWXYZabcdefghijkmnopqrstuvwxyz"
 NAME = "Zq9 Ledger App"
 DESCRIPTION = "Zq9 files the books"
 REDIRECT = "https://app.example/cb"
+PLATFORM_DID = "did:web:id.aalai.test"
+PROOF_TYP = "aalai-key-proof+jwt"
+KEYS = {}  # public x -> its private key, so that the helpers can prove possession
 
 
 def _jwk() -> dict:
-    return json.loads(ECAlgorithm.to_jwk(ec.generate_private_key(ec.SECP256R1()).public_key()))
+    key = ec.generate_private_key(ec.SECP256R1())
+    jwk = json.loads(ECAlgorithm.to_jwk(key.public_key()))
+    KEYS[jwk["x"]] = key
+    return jwk
+
+
+def _proof(jwk: dict, owner: str, purpose: str, *, key=None, alg="ES256", typ=PROOF_TYP, **claims) -> str:
+    payload = {"aud": PLATFORM_DID, "sub": owner, "purpose": purpose, "iat": int(time.time()), **claims}
+    return jwt.encode({k: v for k, v in payload.items() if v is not None}, key or KEYS[jwk["x"]],
+                      algorithm=alg, headers={"typ": typ})
+
+
+def _with_proof(body: dict, field: str, owner: str, purpose: str) -> dict:
+    jwk = body.get(field)
+    if "key_proof" not in body and isinstance(jwk, dict) and jwk.get("x") in KEYS:
+        body["key_proof"] = _proof(jwk, owner, purpose)
+    return body
 
 
 def _public(jwk: dict) -> dict:
@@ -61,12 +82,12 @@ def _post(env, owner: str, path: str, body: dict):
 
 def _app(env, owner: str, **over):
     body = {"name": NAME, "client_type": "public", "redirect_uris": [REDIRECT], **over}
-    return _post(env, owner, "/v1/applications", body)
+    return _post(env, owner, "/v1/applications", _with_proof(body, "jwk", owner, "application"))
 
 
 def _agent(env, owner: str, **over):
     body = {"name": NAME, "description": DESCRIPTION, "signing_jwk": _jwk(), "encryption_jwk": _jwk(), **over}
-    return _post(env, owner, "/v1/agents", body)
+    return _post(env, owner, "/v1/agents", _with_proof(body, "signing_jwk", owner, "agent"))
 
 
 def _get(env, owner: str, path: str):
@@ -297,6 +318,7 @@ def test_only_a_direct_user_may_register_or_read_clients(env):
     tables = "select (select count(*) from identities), (select count(*) from applications)," \
              " (select count(*) from agents), (select count(*) from event_outbox where type = 'identity.created')"
     before = _rows(env, tables)
+    app_jwk, signing = _jwk(), _jwk()
     token = env["issuer"].token
     refused = {
         "agent": token(agent_id, kind="agent"),
@@ -308,13 +330,99 @@ def test_only_a_direct_user_may_register_or_read_clients(env):
         headers = {"Authorization": f"Bearer {bearer}"}
         responses = [
             env["client"].post("/v1/applications", headers=headers, json={
-                "name": NAME, "client_type": "public", "redirect_uris": [REDIRECT]}),
+                "name": NAME, "client_type": "public", "redirect_uris": [REDIRECT], "jwk": app_jwk,
+                "key_proof": _proof(app_jwk, owner, "application")}),
             env["client"].post("/v1/agents", headers=headers, json={
-                "name": NAME, "description": DESCRIPTION, "signing_jwk": _jwk(), "encryption_jwk": _jwk()}),
+                "name": NAME, "description": DESCRIPTION, "signing_jwk": signing, "encryption_jwk": _jwk(),
+                "key_proof": _proof(signing, owner, "agent")}),
             env["client"].get("/v1/applications", headers=headers),
             env["client"].get(f"/v1/applications/{app_id}", headers=headers),
+            env["client"].get("/v1/agents", headers=headers),
+            env["client"].get(f"/v1/agents/{agent_id}", headers=headers),
         ]
         for resp in responses:
             assert resp.status_code == 403, (who, resp.request.method, resp.url.path, resp.text)
             assert resp.json()["error"]["code"] == "user_required", (who, resp.text)
     assert _rows(env, tables) == before
+
+
+def _assert_proof_refused(env, resp, why):
+    assert resp.status_code == 422, (why, resp.text)
+    assert resp.json()["error"]["code"] == "invalid_key_proof", (why, resp.text)
+    _assert_nothing_registered(env)
+
+
+@pytest.mark.parametrize("purpose", ["application", "agent"])
+def test_registration_needs_a_proof_of_the_did_key(env, purpose):
+    owner, other, jwk = env["create"]()["id"], env["create"]()["id"], _jwk()
+    env["clock"].now = now = int(time.time())
+
+    def register(proof):
+        if purpose == "application":
+            return _app(env, owner, jwk=jwk, key_proof=proof)
+        return _agent(env, owner, signing_jwk=jwk, key_proof=proof)
+
+    def proof(**over):
+        return _proof(jwk, over.pop("sub", owner), over.pop("purpose", purpose), **{"iat": now, **over})
+
+    good = proof()
+    header, payload, signature = good.split(".")
+    other_key = ec.generate_private_key(ec.SECP256R1())
+    refused = {
+        "missing": None, "empty": "", "not a string": {"jwt": good}, "not a jws": "nonsense",
+        "surrogate": "\ud800", "two parts": f"{header}.{payload}", "too long": proof(pad="x" * 9000),
+        "tampered": f"{header}.{payload}.{signature[::-1]}",
+        "alg none": jwt.encode({"aud": PLATFORM_DID}, None, algorithm="none", headers={"typ": PROOF_TYP}),
+        "alg HS256": jwt.encode({"aud": PLATFORM_DID}, "k" * 32, algorithm="HS256", headers={"typ": PROOF_TYP}),
+        "wrong typ": proof(typ="JWT"), "another key": proof(key=other_key),
+        "another key, named in the header": jwt.encode(
+            {"aud": PLATFORM_DID, "sub": owner, "purpose": purpose, "iat": now}, other_key, algorithm="ES256",
+            headers={"typ": PROOF_TYP, "jwk": json.loads(ECAlgorithm.to_jwk(other_key.public_key()))}),
+        "wrong aud": proof(aud="did:web:evil.example"), "aud list": proof(aud=[PLATFORM_DID]),
+        "no aud": proof(aud=None), "another user": proof(sub=other), "no sub": _proof(jwk, None, purpose, iat=now),
+        "wrong purpose": proof(purpose="agent" if purpose == "application" else "application"),
+        "no purpose": _proof(jwk, owner, None, iat=now), "no iat": proof(iat=None), "old": proof(iat=now - 301),
+        "future": proof(iat=now + 61), "iat text": proof(iat=str(now)), "iat float": proof(iat=now + 0.5),
+    }
+    for why, bad in refused.items():
+        _assert_proof_refused(env, register(bad), why)
+    assert register(proof(iat=now - 300)).status_code == 201
+
+
+def test_a_valid_proof_registers_and_is_never_recorded(env, caplog):
+    caplog.set_level(logging.DEBUG)
+    owner, jwk = env["create"]()["id"], _jwk()
+    env["clock"].now = now = int(time.time()) + 3600  # the window follows the service clock
+    _assert_proof_refused(env, _app(env, owner, jwk=jwk), "stale by the service clock")
+    proof = _proof(jwk, owner, "application", iat=now + 60)
+    assert _app(env, owner, jwk=jwk, key_proof=proof).status_code == 201
+    everything = json.dumps([r.data for r in _rows(env, "select data from event_outbox")]) + caplog.text
+    assert all(part not in everything for part in proof.split("."))
+
+
+def test_an_application_proof_cannot_register_an_agent(env):
+    owner, jwk = env["create"]()["id"], _jwk()
+    resp = _agent(env, owner, signing_jwk=jwk, key_proof=_proof(jwk, owner, "application"))
+    _assert_proof_refused(env, resp, "replayed")
+
+
+def test_owner_reads_own_agents(env):
+    owner, other, signing = env["create"]()["id"], env["create"]()["id"], _jwk()
+    assert _get(env, owner, "/v1/agents").json() == []
+    first = _agent(env, owner, signing_jwk=signing).json()
+    second = _agent(env, owner, name="second").json()
+    listed = _get(env, owner, "/v1/agents").json()
+    assert [a["agent_id"] for a in listed] == [first["agent_id"], second["agent_id"]]
+    assert set(listed[0]) == {"agent_id", "did", "name", "description", "signing_jwk", "permissions",
+                              "status", "created_at"}
+    assert {k: listed[0][k] for k in ("did", "name", "description", "signing_jwk", "permissions", "status")} == {
+        "did": first["did"], "name": NAME, "description": DESCRIPTION, "signing_jwk": _public(signing),
+        "permissions": [], "status": "active"}
+    assert _get(env, owner, f"/v1/agents/{first['agent_id']}").json() == listed[0]
+
+    assert _get(env, other, "/v1/agents").json() == []
+    for agent_id in (first["agent_id"], new_id("agt")):
+        resp = _get(env, other, f"/v1/agents/{agent_id}")
+        assert resp.status_code == 404 and NAME not in resp.text, resp.text
+    assert env["client"].get("/v1/agents").status_code == 401
+    assert env["client"].get(f"/v1/agents/{first['agent_id']}").status_code == 401

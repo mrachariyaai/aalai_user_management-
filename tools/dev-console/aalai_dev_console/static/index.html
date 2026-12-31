@@ -107,6 +107,20 @@
           <label>Application or agent ID <input name="id" required></label>
           <button>Get</button>
         </form>
+        <form method="post" autocomplete="off" id="key-proof-form">
+          <h2>Make a key and a key proof</h2>
+          <p class="hint">Runs in this page with WebCrypto; the private key never leaves it. Registration
+            (POST /v1/applications, POST /v1/agents) needs the public JWK and a proof signed with its key.
+            A proof lasts five minutes.</p>
+          <button type="button" id="generate-key">Generate a key pair</button>
+          <p>Public JWK</p>
+          <pre id="public-jwk"></pre>
+          <label>Owner AALAI ID <input name="owner" required></label>
+          <label>Purpose <select name="purpose"><option>application</option><option>agent</option></select></label>
+          <button>Sign key proof</button>
+          <p>Key proof</p>
+          <pre id="key-proof"></pre>
+        </form>
       </section>
 
       <section data-title="DIDs &amp; pseudonyms">
@@ -167,6 +181,7 @@
             <li><code>POST /v1/applications</code> (register an application)</li>
             <li><code>GET /v1/applications</code> (your applications)</li>
             <li><code>POST /v1/agents</code> (register an agent)</li>
+            <li><code>GET /v1/agents</code> and <code>GET /v1/agents/{agent_id}</code> (your agents)</li>
           </ul>
           <button type="button">Sign in</button>
         </fieldset>

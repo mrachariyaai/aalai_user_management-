@@ -19,6 +19,8 @@ COORDINATE_BYTES = 32
 MAX_TOKEN_LENGTH = 8192  # far above anything the platform signs
 BASE58_ALPHABET = "123456789ABCDEFGHJKLMNPQRSTUVWXYZabcdefghijkmnopqrstuvwxyz"
 P256_MULTICODEC = b"\x80\x24"  # p256-pub (0x1200) as a varint
+KEY_PROOF_TYP = "aalai-key-proof+jwt"
+KEY_PROOF_MAX_AGE_S, KEY_PROOF_MAX_SKEW_S = 300, 60  # how far iat may lie behind and ahead
 
 
 def platform_did_for(id_domain: str) -> str:
@@ -100,6 +102,36 @@ def public_p256_jwk(jwk) -> dict:
     return {k: jwk[k] for k in ("kty", "crv", "x", "y")}
 
 
+def _public_key(jwk: dict) -> ec.EllipticCurvePublicKey:
+    """The key of a JWK that ``public_p256_jwk`` has accepted."""
+    return ec.EllipticCurvePublicNumbers(
+        _coordinate(jwk["x"]), _coordinate(jwk["y"]), ec.SECP256R1()).public_key()
+
+
+def verify_key_proof(proof, jwk: dict, *, audience: str, subject: str, purpose: str, now: float) -> None:
+    """422 ``invalid_key_proof`` unless ``proof`` shows that ``subject`` holds the private half of ``jwk``.
+
+    A compact JWS signed with that key (a key named in its header is ignored), made for this platform,
+    this person and this ``purpose``, within the time window around ``now``.
+    """
+    try:
+        if not isinstance(proof, str) or len(proof) > MAX_TOKEN_LENGTH:
+            raise ValueError("no proof")
+        header = jwt.get_unverified_header(proof)
+        if (header.get("alg"), header.get("typ")) != ("ES256", KEY_PROOF_TYP):
+            raise ValueError("not a key proof")
+        claims = jwt.decode(proof, _public_key(jwk), algorithms=["ES256"],
+                            options={"verify_exp": False, "verify_nbf": False, "verify_iat": False,
+                                     "verify_aud": False})
+        iat = claims.get("iat")
+        if (claims.get("aud"), claims.get("sub"), claims.get("purpose")) != (audience, subject, purpose):
+            raise ValueError("made for something else")
+        if type(iat) is not int or not now - KEY_PROOF_MAX_AGE_S <= iat <= now + KEY_PROOF_MAX_SKEW_S:
+            raise ValueError("not made just now")
+    except (jwt.PyJWTError, ValueError, RecursionError):
+        raise ValidationFailed("invalid_key_proof", "A fresh proof signed with this key is required") from None
+
+
 def _base58btc(data: bytes) -> str:
     """Base58 (Bitcoin alphabet) of ``data``, which must not start with a zero byte."""
     n, out = int.from_bytes(data, "big"), ""
@@ -112,7 +144,6 @@ def _base58btc(data: bytes) -> str:
 def did_key_from_jwk(jwk) -> str:
     """The did:key of a public P-256 JWK: multibase base58btc of the multicodec compressed point."""
     jwk = public_p256_jwk(jwk)
-    point = ec.EllipticCurvePublicNumbers(
-        _coordinate(jwk["x"]), _coordinate(jwk["y"]), ec.SECP256R1()).public_key().public_bytes(
+    point = _public_key(jwk).public_bytes(
         serialization.Encoding.X962, serialization.PublicFormat.CompressedPoint)
     return "did:key:z" + _base58btc(P256_MULTICODEC + point)

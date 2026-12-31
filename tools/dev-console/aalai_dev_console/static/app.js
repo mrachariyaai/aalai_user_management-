@@ -191,6 +191,53 @@ function setUpForms() {
   }
 }
 
+// Proof of key possession for registering an application or agent. The private key is not extractable.
+let proofKeys = null;
+
+const base64url = (bytes) =>
+  btoa(String.fromCharCode(...new Uint8Array(bytes))).replace(/\+/g, "-").replace(/\//g, "_").replace(/=+$/, "");
+const encodeSegment = (value) => base64url(new TextEncoder().encode(JSON.stringify(value)));
+
+async function generateKey() {
+  $("key-proof").textContent = "";
+  proofKeys = await crypto.subtle.generateKey({ name: "ECDSA", namedCurve: "P-256" }, false, ["sign", "verify"]);
+  const { kty, crv, x, y } = await crypto.subtle.exportKey("jwk", proofKeys.publicKey);
+  $("public-jwk").textContent = JSON.stringify({ kty, crv, x, y });
+}
+
+async function platformDid() {
+  const call = { target: "identity", method: "GET", path: "/.well-known/did.json", body: null, as: null };
+  const { resp, data } = await fetchJson("/api/call", {
+    method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(call),
+  });
+  if (!resp.ok || data.status !== 200) throw new Error("the platform DID could not be fetched");
+  return data.body.id;
+}
+
+async function signKeyProof(owner, purpose) {
+  if (!proofKeys) throw new Error("generate a key pair first");
+  const header = { alg: "ES256", typ: "aalai-key-proof+jwt" };
+  const payload = { aud: await platformDid(), sub: owner, purpose, iat: Math.floor(Date.now() / 1000) };
+  const input = `${encodeSegment(header)}.${encodeSegment(payload)}`;
+  // WebCrypto's ECDSA signature is the raw r||s that a JWS carries.
+  const signature = await crypto.subtle.sign(
+    { name: "ECDSA", hash: "SHA-256" }, proofKeys.privateKey, new TextEncoder().encode(input));
+  return `${input}.${base64url(signature)}`;
+}
+
+function setUpKeyProof() {
+  const form = $("key-proof-form");
+  const failed = (error) => show("No key proof", String(error));
+  $("generate-key").addEventListener("click", () => generateKey().catch(failed));
+  form.addEventListener("submit", (event) => {
+    event.preventDefault();
+    $("key-proof").textContent = "";
+    signKeyProof(form.elements.owner.value.trim(), form.elements.purpose.value)
+      .then((proof) => { $("key-proof").textContent = proof; })
+      .catch(failed);
+  });
+}
+
 function setUpExamples() {
   const examples = [["mobile", "+91 98765 43210"], ["mobile", "09876543210"], ["mobile", "0091-98765-43210"],
                     ["email", "User@Example.COM "]];
@@ -219,5 +266,6 @@ async function setUpSelects() {
 setUpTabs();
 setUpForms();
 setUpExamples();
+setUpKeyProof();
 $("check-health").addEventListener("click", checkHealth);
 setUpSelects().catch((error) => show("The console did not answer", String(error)));

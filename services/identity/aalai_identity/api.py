@@ -15,7 +15,8 @@ from aalai_common.errors import AalaiError, Forbidden, NotFound
 from aalai_common.uow import unit_of_work
 
 from .card import issue_card, verify_card
-from .clients import owned_application, owned_applications, register_agent, register_application
+from .clients import (owned_agent, owned_agents, owned_application, owned_applications, register_agent,
+                      register_application)
 from .devices import active_devices, revoke_device
 from .did import DID_CONTEXT, identity_did, public_p256_jwk, verification_method
 from .identifiers import remove_credential
@@ -46,6 +47,7 @@ class ApplicationBody(BaseModel):
     client_type: Literal["public", "confidential"]
     redirect_uris: list[str]  # checked by register_application, so a bad one answers invalid_redirect_uri
     jwk: Any = None
+    key_proof: Any = None  # required with jwk; checked by register_application
 
 
 class AgentBody(BaseModel):
@@ -53,6 +55,7 @@ class AgentBody(BaseModel):
     description: Text = Field(max_length=500)
     signing_jwk: Any
     encryption_jwk: Any
+    key_proof: Any = None  # signed with signing_jwk; a missing one answers invalid_key_proof
 
 
 def _direct_user(ctx: RequestContext = access(AccessClass.SELF)) -> RequestContext:
@@ -214,7 +217,8 @@ def create_application(body: ApplicationBody, request: Request,
     with unit_of_work(request.app.state.db, ctx) as uow:
         client_id, did = register_application(
             uow.conn, ctx.principal.sub, request.app.state.settings.id_domain, name=body.name,
-            client_type=body.client_type, redirect_uris=body.redirect_uris, jwk=body.jwk)
+            client_type=body.client_type, redirect_uris=body.redirect_uris, jwk=body.jwk,
+            key_proof=body.key_proof, now=request.app.state.clock())
         _registered(uow, "application", client_id)
     return {"client_id": client_id, "did": did, "trust_level": "unverified"}
 
@@ -240,6 +244,21 @@ def create_agent(body: AgentBody, request: Request, ctx: RequestContext = Depend
         agent_id, did = register_agent(
             uow.conn, ctx.principal.sub, request.app.state.settings.id_domain, name=body.name,
             description=body.description, signing_jwk=body.signing_jwk,
-            encryption_jwk=body.encryption_jwk)
+            encryption_jwk=body.encryption_jwk, key_proof=body.key_proof, now=request.app.state.clock())
         _registered(uow, "agent", agent_id)
     return {"agent_id": agent_id, "did": did, "permissions": []}
+
+
+@router.get("/v1/agents")
+def my_agents(request: Request, ctx: RequestContext = Depends(_direct_user)):
+    with request.app.state.db.transaction() as conn:
+        return owned_agents(conn, ctx.principal.sub)
+
+
+@router.get("/v1/agents/{agent_id}")
+def my_agent(agent_id: str, request: Request, ctx: RequestContext = Depends(_direct_user)):
+    with request.app.state.db.transaction() as conn:
+        agent = owned_agent(conn, ctx.principal.sub, agent_id)
+    if agent is None:
+        raise NotFound()
+    return agent
