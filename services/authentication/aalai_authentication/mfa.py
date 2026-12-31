@@ -25,7 +25,10 @@ whoever proves a first factor still gets a token, but no session until the lock 
 Recovery codes come ten at a time, as ``XXXXX-XXXXX``: 50 random bits each, base32. They are
 shown once and kept as an HMAC (key derived for ``authentication:recovery-code:v1``) of the AALAI
 ID and the code. Case, hyphens and spaces do not matter when one is typed. A code works once (a
-conditional update revokes it), and a new set revokes the codes left of the last.
+conditional update revokes it), and a new set revokes the codes left of the last. Each code keeps
+the session that made it: when the person adds their first second factor, the codes left that
+another session made are revoked (``end_codes_of_other_sessions``), since a token taken from a fresh
+session before then could have made them, and a code alone recovers the account.
 
 Without the KV no MFA step starts or ends, and no lock or count is skipped: 503
 ``mfa_store_unavailable``. Tokens and codes never reach logs, events, audit records or error
@@ -48,6 +51,8 @@ from aalai_common.errors import AalaiError, RateLimited
 from aalai_common.ids import new_id
 from aalai_common.keys import FieldCipher
 from aalai_common.kv import KV
+from aalai_common.tokens import Principal
+from aalai_common.uow import UoW
 
 from .identity_client import DeviceInfo
 from .otp import FailClosedKV, _held, _hold, _window
@@ -233,8 +238,9 @@ class RecoveryCodes:
     def _digest(self, identity_id: str, code: str) -> str:
         return hmac.new(self.key, f"{identity_id}:{code}".encode(), hashlib.sha256).hexdigest()
 
-    def generate(self, conn: Connection, identity_id: str, *, now: datetime) -> tuple[str, list[str]]:
-        """A new set in place of the codes left: the authenticator id of its first code, and the codes."""
+    def generate(self, conn: Connection, identity_id: str, *, session_id: str | None, now: datetime
+                 ) -> tuple[str, list[str]]:
+        """A new set, made by ``session_id``, in place of the codes left: its first code's id, and the codes."""
         conn.execute(text(
             "update authenticators set revoked_at = :now where identity_id = :identity_id"
             " and type = 'recovery_code' and revoked_at is null"), {"now": now, "identity_id": identity_id})
@@ -244,10 +250,10 @@ class RecoveryCodes:
             if code not in codes:
                 codes.append(code)
         rows = [{"id": new_id("atr"), "identity_id": identity_id, "code_hash": self._digest(identity_id, code),
-                 "now": now} for code in codes]
+                 "session_id": session_id, "now": now} for code in codes]
         conn.execute(text(
-            "insert into authenticators (id, identity_id, type, code_hash, created_at, confirmed_at)"
-            " values (:id, :identity_id, 'recovery_code', :code_hash, :now, :now)"), rows)
+            "insert into authenticators (id, identity_id, type, code_hash, session_id, created_at, confirmed_at)"
+            " values (:id, :identity_id, 'recovery_code', :code_hash, :session_id, :now, :now)"), rows)
         half = RECOVERY_CODE_CHARS // 2
         return rows[0]["id"], [f"{code[:half]}-{code[half:]}" for code in codes]
 
@@ -268,6 +274,23 @@ class RecoveryCodes:
             "update authenticators set revoked_at = :now, last_used_at = :now where identity_id = :identity_id"
             " and type = 'recovery_code' and code_hash = :code_hash and revoked_at is null"),
             {"now": now, "identity_id": identity_id, "code_hash": self._digest(identity_id, typed)}).rowcount == 1
+
+
+def end_codes_of_other_sessions(uow: UoW, principal: Principal, *, now: datetime) -> int:
+    """When the person adds their first second factor, from ``principal``'s session: revoke the codes left
+    that another session made (or no session we know of), and audit it if there were any. How many.
+
+    Call it only for a first second factor, in the transaction that adds it, after the factor guard's
+    lock: codes made for the person's own setup, in the same session, are kept.
+    """
+    revoked = uow.conn.execute(text(
+        "update authenticators set revoked_at = :now where identity_id = :identity_id"
+        " and type = 'recovery_code' and revoked_at is null and session_id is distinct from :session_id"),
+        {"now": now, "identity_id": principal.sub, "session_id": principal.sid}).rowcount
+    if revoked:
+        uow.audit("auth.recovery_codes.revoked", resource_type="authenticator",
+                  details={"count": revoked, "reason": "first_second_factor"})
+    return revoked
 
 
 def recovery_codes_left(conn: Connection, identity_id: str) -> int:

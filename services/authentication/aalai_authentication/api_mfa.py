@@ -23,10 +23,10 @@ from aalai_common.context import RequestContext
 from aalai_common.errors import Forbidden
 from aalai_common.uow import unit_of_work
 
-from .factors import guard_factor_setup
+from .factors import guard_factor_setup, holds_second_factor
 from .identity_client import DeviceInfo
 from .logins import direct_user, signed_in
-from .mfa import MfaRefused
+from .mfa import MfaRefused, end_codes_of_other_sessions
 from .responses import NO_STORE
 from .sessions import record_login, utc
 from .totp import totp_enabled, totp_status
@@ -80,13 +80,19 @@ def enroll_totp(request: Request, ctx: RequestContext = Depends(direct_user)):
 
 @router.post("/v1/auth/totp/confirm")
 def confirm_totp(body: CodeBody, request: Request, ctx: RequestContext = Depends(direct_user)):
-    """Put the enrolled TOTP in use with one of its codes, in place of the one in use: its status."""
+    """Put the enrolled TOTP in use with one of its codes, in place of the one in use: its status.
+
+    If it is the person's first second factor, the recovery codes another session made end with it.
+    """
     state = request.app.state
     now = utc(state.clock)
     with unit_of_work(state.db, ctx) as uow:
         guard_factor_setup(uow.conn, ctx.principal, now=now, max_age_s=state.settings.factor_setup_max_age_s)
+        first = not holds_second_factor(uow.conn, ctx.principal.sub)  # as the guard's lock keeps it
         authenticator_id = state.totp.confirm(uow.conn, ctx.principal.sub, body.code, now=now)
         uow.audit("auth.totp.confirmed", resource_type="authenticator", resource_id=authenticator_id)
+        if first:
+            end_codes_of_other_sessions(uow, ctx.principal, now=now)
         return totp_status(uow.conn, ctx.principal.sub)
 
 
@@ -97,7 +103,8 @@ def generate_recovery_codes(request: Request, ctx: RequestContext = Depends(dire
     now = utc(state.clock)
     with unit_of_work(state.db, ctx) as uow:
         guard_factor_setup(uow.conn, ctx.principal, now=now, max_age_s=state.settings.factor_setup_max_age_s)
-        first_id, codes = state.recovery_codes.generate(uow.conn, ctx.principal.sub, now=now)
+        first_id, codes = state.recovery_codes.generate(uow.conn, ctx.principal.sub, session_id=ctx.principal.sid,
+                                                        now=now)
         uow.audit("auth.recovery_codes.generated", resource_type="authenticator", resource_id=first_id,
                   details={"count": len(codes)})
     return JSONResponse({"codes": codes}, status_code=201, headers=NO_STORE)

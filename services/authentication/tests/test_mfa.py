@@ -577,6 +577,74 @@ def test_regenerating_recovery_codes_revokes_old_set(env):
     assert _authenticators(env, person["auth"])["recovery_codes_left"] == 9
 
 
+def _recover_with_code(env, code: str, email: str = EMAIL):
+    """Account recovery with a recovery code alone: no channel is proved."""
+    return env["client"].post("/v1/auth/recovery/verify",
+                              json={"identifier": {"type": "email", "value": email}, "recovery_code": code})
+
+
+def _codes_revoked(sub: str, count: int) -> list[tuple]:
+    return [(sub, "user", "authenticator", None, "success", None, {"count": count, "reason": "first_second_factor"})]
+
+
+def test_first_totp_revokes_recovery_codes_from_other_sessions(env):
+    # A token taken from a fresh session (A) makes recovery codes before the person has a second
+    # factor; the person then sets up their first, a TOTP, from their own session (B).
+    taken = _person(env)
+    sub = taken["identity_id"]
+    codes = _recovery_codes(env, taken["auth"])
+    [made_by] = _rows(env, "select distinct session_id from authenticators where type = 'recovery_code'")
+    assert made_by == {"session_id": taken["session_id"]}
+    own = env["sign_in"](sub)
+    _with_totp(env, own)
+
+    # A's codes end with it, so they can neither recover the account alone nor stand in for the TOTP.
+    assert _audits(env, "auth.recovery_codes.revoked") == _codes_revoked(sub, 10)
+    assert _authenticators(env, own["auth"])["recovery_codes_left"] == 0
+    resp = _recover_with_code(env, codes[0])
+    assert resp.status_code == 401 and _error(resp) == "recovery_failed", resp.text
+    _next_step(env)
+    token = _mfa_token(env)
+    for code in (codes[0], codes[1]):
+        assert _error(_mfa(env, token, "recovery_code", code)) == "invalid_mfa_code"
+
+
+def test_first_totp_keeps_codes_from_the_confirming_session(env):
+    person = _person(env)
+    sub = person["identity_id"]
+    codes = _recovery_codes(env, person["auth"])
+    _with_totp(env, person)  # the person's own setup, in one session
+    assert _authenticators(env, person["auth"])["recovery_codes_left"] == 10
+
+    # Once a second factor is held, another TOTP, from another session, leaves the codes alone.
+    _next_step(env)
+    _with_totp(env, _mfa_session(env, person))
+    assert _audits(env, "auth.recovery_codes.revoked") == []
+    assert _authenticators(env, person["auth"])["recovery_codes_left"] == 10
+    resp = _recover_with_code(env, codes[0])
+    assert resp.status_code == 200, resp.text
+    assert _claims(resp.json()["access_token"])["sub"] == sub
+
+
+def test_first_passkey_revokes_recovery_codes_from_other_sessions(env):
+    taken = _person(env)
+    sub = taken["identity_id"]
+    codes = _recovery_codes(env, taken["auth"])
+    own = env["sign_in"](sub)
+    assert _register_passkey(env, own["auth"], SoftAuthenticator(RP_ID, ORIGIN)).status_code == 201
+
+    assert _audits(env, "auth.recovery_codes.revoked") == _codes_revoked(sub, 10)
+    assert _authenticators(env, own["auth"])["recovery_codes_left"] == 0
+    resp = _recover_with_code(env, codes[0])
+    assert resp.status_code == 401 and _error(resp) == "recovery_failed", resp.text
+    # A TOTP added later, with the passkey held, revokes nothing more; A's codes stay ended.
+    _with_totp(env, _mfa_session(env, own))
+    assert _audits(env, "auth.recovery_codes.revoked") == _codes_revoked(sub, 10)
+    _next_step(env)
+    token = _mfa_token(env)
+    assert _error(_mfa(env, token, "recovery_code", codes[1])) == "invalid_mfa_code"
+
+
 # Who may change a factor
 
 
