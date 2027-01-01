@@ -780,9 +780,9 @@ From Task 4 on, it also passes `identity=ProfileFakeIdentity()`.
     Two people may each be the other's delegate.
 
     *Amended at final review:* the two checks, the second index and mutual delegation are as
-    built (Task 5 ruling: integrity backstops, and nothing forbids mutual links). Because
-    of the first check and the foreign keys, erasure deletes invite rows rather than
-    detaching them (see the hand-over to Plan 6).
+    built (Task 5 ruling: integrity backstops, and nothing forbids mutual links). Erasure
+    deletes invite rows: a used invite can be detached only by rewriting it as cancelled
+    (see the hand-over to Plan 6).
   - **`delegations.py`.**
     - `create_invite(conn, dependent_id, *, now: datetime, ttl_s: int) -> tuple[str, str,
       datetime]`: returns `(invite_id, code, expires_at)`. The code is
@@ -1013,8 +1013,9 @@ that each later plan gets exact requirements, one per line. The lines that were 
     one can reach their identity.
   - **Orphans.** Minor identities minted by an add that failed afterwards, that lost an
     idempotency race, or that raced other adds over the limit (identities are minted before
-    the limit lock, X-1) are linked to no one. Each has a `users` row and an account row
-    (`user.registered` creates them), and the orphan sweep deletes both.
+    the limit lock, X-1) are linked to no one. Each has a `users` row (the account) and a
+    `user_preferences` row (`user.registered` creates them), and the orphan sweep deletes
+    both.
   - **Before a real `GuardianVerifier` is enabled** (F1):
     - `Idempotency-Key` becomes required on `POST /v1/users/me/dependents`, and the
       console's form sends one (its proxy passes no headers today);
@@ -1033,7 +1034,12 @@ that each later plan gets exact requirements, one per line. The lines that were 
   - **`profile.updated` refreshes authorized context** (design §5.8), read here as the
     Consent Manager's: what a requester is authorized to see is its grants and data
     packages (§7.2), kept current by ongoing grants (§7.3 step 5), and a person's name and
-    preferences reach a requester only through a grant (§7.5). Plan 6 writes that handler.
+    preferences reach a requester only through a grant (§7.5). Plan 6 writes the handler,
+    from the event's metadata only (`identity_id` and the changed field names): it marks
+    the person's active grants that cover a changed field as needing a new package
+    version and tells the person's portal. The Consent Manager cannot read packages, so
+    the user portal (Plan 9) re-encrypts the changed fields and uploads the new versions
+    (§7.3 step 5).
   - Audit visibility (deviation table): decide how records of a delegate's accept or
     resignation, and of a minor's add, name the adult or the minor, so that each can see
     them (P12 names only the actor).
