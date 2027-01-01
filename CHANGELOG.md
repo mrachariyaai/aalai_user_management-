@@ -5,6 +5,21 @@ All notable changes to the AALAI platform. The format follows
 [Semantic Versioning](https://semver.org/spec/v2.0.0.html). [FEATURES.md](FEATURES.md)
 lists what each component does and its current version.
 
+## [0.3.0] - 2027-01-01
+
+Plan 4a complete: the user profile (PF-03), merged to `main`. No code changed since 0.3.0-alpha.7.
+
+### Since 0.2.0
+- **aalai-user-profile 0.5.1 (new):** a person's account (display name, preferred language and communication preferences), encrypted at rest and created when `user.registered` arrives; vault-section metadata for data-vault; guardians add minors, who get a real AALAI ID with no login; family delegates by a one-time invite code.
+- **aalai-gateway 0.3.0:** the two rate limits are settings; prod refuses a changed one.
+- **aalai-identity 0.8.1:** user-profile may create only user identities.
+- **aalai-dev-console 0.17.0:** Profile and Dependents tabs, and the user-profile checks in "What's built".
+- The API reference in `documentation/api`, built from the code and checked by a test.
+- `documentation/plans/2026-12-31-plan-04a-user-profile-rulings.md`: every decision taken while executing Plan 4a and every deferred minor.
+
+### Documentation
+- `FEATURES.md` marks aalai-user-profile core done (Plan 4a).
+
 ## [0.3.0-alpha.7] - 2027-01-01
 
 Plan 4a: fixes from the whole-branch review, and the record of Plan 4a's decisions.
@@ -386,6 +401,7 @@ This is the Plan 1 foundation: the service framework, the API gateway, and the e
   - internal APIs are blocked, and headers that clients could spoof are stripped.
 - Tooling: a local runner (`scripts/dev.sh`), cross-service end-to-end tests and CI.
 
+[0.3.0]: https://github.com/mrachariyaai/aalai_user_management-/compare/v0.3.0-alpha.7...v0.3.0
 [0.3.0-alpha.7]: https://github.com/mrachariyaai/aalai_user_management-/compare/v0.3.0-alpha.6...v0.3.0-alpha.7
 [0.3.0-alpha.6]: https://github.com/mrachariyaai/aalai_user_management-/compare/v0.3.0-alpha.5...v0.3.0-alpha.6
 [0.3.0-alpha.5]: https://github.com/mrachariyaai/aalai_user_management-/compare/v0.3.0-alpha.4...v0.3.0-alpha.5

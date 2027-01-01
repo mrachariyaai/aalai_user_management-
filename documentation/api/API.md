@@ -1,4 +1,4 @@
-# AALAI Platform APIs at 0.3.0-alpha.7
+# AALAI Platform APIs at 0.3.0
 
 Generated from the services' code by `scripts/build_api_collection.py`. 73 endpoints.
 

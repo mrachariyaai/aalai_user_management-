@@ -1,6 +1,6 @@
 # AALAI Platform: Feature List
 
-Platform version: **0.3.0-alpha.7** (history in [CHANGELOG.md](CHANGELOG.md))
+Platform version: **0.3.0** (history in [CHANGELOG.md](CHANGELOG.md))
 
 ## Versioning
 
@@ -29,7 +29,7 @@ Platform version: **0.3.0-alpha.7** (history in [CHANGELOG.md](CHANGELOG.md))
 | `aalai-gateway` | API gateway (the only public entry point) | 0.3.0 | Active | 0.1.0 |
 | `aalai-identity` | PF-01 Identity | 0.8.1 | Core done (Plan 2) | 0.2.0-alpha.1 |
 | `aalai-authentication` | PF-02 Authentication | 0.8.0 | Core done (Plan 2) | 0.2.0-alpha.7 |
-| `aalai-user-profile` | PF-03 User Profile | 0.5.1 | In progress (Plan 4a) | 0.3.0-alpha.1 |
+| `aalai-user-profile` | PF-03 User Profile | 0.5.1 | Core done (Plan 4a) | 0.3.0-alpha.1 |
 | `aalai-events` | PF-11 Events | 0.1.0 | Core done | 0.1.0 |
 | `aalai-audit` | PF-12 Audit | 0.2.0 | Core done | 0.1.0 |
 | `aalai-dev-console` | Dev console (testing UI, dev only) | 0.17.0 | Active, grows each task | 0.2.0-alpha.4 |
