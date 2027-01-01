@@ -66,6 +66,8 @@ rulings (`…-plan-02-identity-authentication-rulings.md`).
   Idempotency-Keys. None of them may appear in:
   - event data or audit `details` (field *names* only);
   - logs, error messages or URL paths.
+- **Caching.** *Amended at final review:* every user-profile answer, errors included,
+  carries `Cache-Control: no-store`, so no browser or proxy cache keeps account data (X-3).
 - **Encryption at rest.**
   - All account data is encrypted with
     `FieldCipher(LocalKeyManager.load_or_create(settings.master_key_path).derive("user-profile:account:v1"))`.
@@ -87,6 +89,9 @@ rulings (`…-plan-02-identity-authentication-rulings.md`).
     the outbox.
   - In internal request bodies, IDs go in the body, never the path (Plan 2 ruling 25).
   - A 5xx or unreachable identity → 503 `identity_unavailable`, and nothing is written.
+    *Amended at final review:* so is any other refusal by identity, a 4xx other than the
+    404 that `get_identity` reads as no such person. It is logged with identity's status and
+    error code only, and identity's code and message never reach the caller (F2/X-5).
 - **Validation.** A value the database rejects (a NUL character, for example) is 422
   `invalid_input`. Request bodies use `extra="forbid"`, so a misspelt field is a 422, never
   silently ignored.
@@ -119,7 +124,10 @@ rulings (`…-plan-02-identity-authentication-rulings.md`).
    - Accepted, with their joiners kept: Indic names that need ZWJ or ZWNJ.
    - Combining sequences are stored in NFC.
 
-   Pinned in Task 2 by `test_display_name_rules`.
+   Pinned in Task 2 by `test_display_name_rules`. *Amended at final review:* the refusals
+   are P6's wider list as amended, pinned also by `tests/test_display_names.py` (Hangul
+   fillers, private-use characters, noncharacters and lone surrogates refused; characters
+   newer than Python's Unicode kept).
 4. **Double submits and races on links.**
    - A double tap on "add child" with the same `Idempotency-Key` makes one dependent.
    - Several people racing for one invite code make one link.
@@ -148,16 +156,16 @@ Each is marked "(planner's call)" and has a one-line reason. The reviewer rules 
 | P3 | There are two edit routes: `PATCH /v1/users/me` (display name, language) and `PATCH /v1/users/me/preferences` (channels, quiet hours, opt-outs) | This follows PF-03's "basic profile" and "communication profile", and §8.3's `users` and `user_preferences` tables |
 | P4 | Account data is stored as two encrypted JSON values, `users.account_enc` and `user_preferences.preferences_enc`, under one key label | §8.1 encrypts all account data. Nothing is searched by value. One purpose gets one key |
 | P5 | Defaults: language `en`; channels `["in_app", "email", "sms"]`; quiet hours off; no opt-outs | WhatsApp needs an explicit opt-in under WhatsApp Business policy. Push needs the mobile app, which is not in Phase 1. Marketing already needs a consent grant (§10) |
-| P6 | Display-name rules: strip, NFC, 1–100 characters. Refuse categories Cc and Cs, the bidi controls U+200E, U+200F, U+202A–U+202E and U+2066–U+2069, and U+FEFF. Keep ZWJ and ZWNJ | Spoofing and log injection are blocked, but Malayalam, Kannada and other Indic names that need joiners still work |
+| P6 | Display-name rules: strip, NFC, 1–100 characters, with at least one letter or digit (L* or N*). Refuse categories Cc, Cs, Co, Zl and Zp, and every Cf character except ZWNJ (U+200C) and ZWJ (U+200D): that covers the bidi controls, U+FEFF, U+200B, U+00AD and U+2060. Refuse the Hangul fillers U+115F, U+1160, U+3164 and U+FFA0, and the 66 noncharacters. Keep other unassigned code points (Cn). *Amended at final review:* the plan first listed only Cc, Cs, the bidi controls U+200E, U+200F, U+202A–U+202E and U+2066–U+2069, and U+FEFF; the Task 2 ruling and the final review widened it | Spoofing and log injection are blocked, and a name cannot be blank to the eye (P18 and P25 rely on names to tell people apart), but Malayalam, Kannada and other Indic names that need joiners still work. Cn is kept because Python 3.10 knows Unicode 13: a character assigned since, a new emoji for one, reads as unassigned |
 | P7 | Language is a BCP 47 shape, `lang[-Script][-REGION]`, with its case normalised | Plan 8's templates fall back by locale. A closed list would need maintaining |
-| P8 | Quiet hours are `{"start", "end", "timezone"}`: `HH:MM` 24-hour, start ≠ end, overnight allowed, and the time zone must be in `zoneinfo.available_timezones()` | Validated against the system tz database, which is on the dev machine and the CI runner, so no new package and no path tricks |
+| P8 | Quiet hours are `{"start", "end", "timezone"}`: `HH:MM` 24-hour, start ≠ end, overnight allowed, and the time zone must be in `zoneinfo.available_timezones()`. *Amended at final review:* less `localtime` (the system's link to the machine's own zone) and `Factory` (IANA's placeholder), which name no place. With no time-zone database that list is empty, and the service refuses to start rather than refuse every time zone | Validated against the system tz database, which is on the dev machine and the CI runner, so no new package and no path tricks |
 | P9 | `security` cannot be opted out of (422 `security_always_delivered`). Opt-outs are by category only, not per channel | §10: security always delivers. Per-channel opt-outs are YAGNI |
 | P10 | A PATCH that changes nothing answers 200, with no event and no domain audit. The request-level audit still records it | Retries and idempotent clients cost nothing, and subscribers are not woken for nothing |
 | P11 | Every public route is direct-user only, and no route takes application tokens | Design §7.5 and Plan 2 rulings 81 and 102. Delegated access arrives with authorization and consent |
 | P12 | Audit records set no `subject_pseudonym`. When the person acts, they are the actor. Records started by a service (an event, data-vault) link no person | Follows ruling 36: no identity call in background paths. user-profile rows are erased by Plan 6 |
 | P13 | Vault sections are a closed list: `basic`, `lifestyle`, `shopping`, `location`, `family`. data-vault supplies the version. The route is `PUT`, so it is idempotent and `ServiceClient` retries it. An older version → 409. The event carries the version | Section names reach events, so free text could leak values. §8.3 takes the "service profile" from grants. The caller's version makes retries harmless |
 | P14 | The public routes live under `/v1/users/me/dependents` and `/v1/users/me/delegations`, which `/v1/users` already routes. The dead `/v1/dependents` → identity gateway prefix is removed | No new gateway table entry is needed. Since Plan 2, identity has no dependents route |
-| P15 | A minor is a real AALAI identity of kind `user` with no identifier, so it has no login. user-profile may call `POST /internal/v1/identities`, and `GET /internal/v1/identities/{id}` gains `verified` (types only) | AALAI IDs are minted only by identity. The guardian check needs "has a verified mobile" without the number |
+| P15 | A minor is a real AALAI identity of kind `user` with no identifier, so it has no login. user-profile may call `POST /internal/v1/identities`, and `GET /internal/v1/identities/{id}` gains `verified` (types only). *Amended at final review:* user-profile may create only kind `user` identities; any other kind from it is 403 `service_not_allowed`, checked before the kind itself (Task 4 ruling, commit 3ac7e64) | AALAI IDs are minted only by identity. The guardian check needs "has a verified mobile" without the number. Least privilege: a minor is a person |
 | P16 | `GuardianVerifier.verify(holder_id, evidence: dict)`. The Phase 1 default is a verified mobile plus `{"method": "self_declaration", "adult": true, "guardian": true}`, and it answers 503 in `prod` | §6. A DigiLocker verifier can pass its own evidence through the same seam. Real children's data needs a real verifier |
 | P17 | Plan 4a allows one active guardian per minor and has no route that ends a guardian link | Ending one belongs to the age-18 claim or to deletion (Plan 6). Co-guardians can come later |
 | P18 | A dependent's display name is required | So a guardian can tell their dependents apart |
@@ -168,11 +176,11 @@ Each is marked "(planner's call)" and has a one-line reason. The reviewer rules 
 | P23 | Either side can end a delegation: `revoked` by the adult, `resigned` by the delegate. Open invites can be cancelled | §6: the adult can always revoke |
 | P24 | Limits: 10 active dependents, 10 active delegates and 10 open invites per person | Each dependent mints an identity, so the numbers are bounded |
 | P25 | Each side of a delegation sees the other's display name | Both chose the link |
-| P26 | New events `dependent.linked` and `dependent.unlinked` | Authorization may not call user-profile synchronously (§5.3), and the events log keeps them for replay |
+| P26 | New events `dependent.linked` and `dependent.unlinked` | Authorization may not call user-profile synchronously (§5.3). *Amended at final review:* nothing replays events today; events reach only the subscribers that exist when they are published, so Plan 3 must backfill the links made before it subscribes (see "Handed to later plans") |
 | P27 | The test fake is called `tests/profile_fake_identity.py` | authentication's tests put a module named `fake_identity` on `sys.path`. One pytest run would load the wrong one (a Plan 2 Task 7 minor) |
 | P28 | Task 1 adds the FEATURES component row | `tests/test_versions.py` fails for any `pyproject.toml` without one |
 | P29 | No row-level security | user-profile has no tenant-owned tables (§5.6), and identity has none either |
-| P30 | A read-modify-write takes the row lock (`select … for update`). Limit checks lock the holder's `users` row | This prevents lost updates and over-limit races |
+| P30 | A read-modify-write takes the row lock (`select … for update`). Limit checks lock the holder's `users` row. *Amended at final review:* with `select … for no key update` (`dependents.lock_holder`), not `for update`. `for update` conflicts with the key-share lock that a foreign-key check takes, and it deadlocked two people accepting each other's invites at once (Task 5 ruling) | This prevents lost updates and over-limit races. `for no key update` still conflicts with itself and with `for update`, so limit checks stay one at a time, and no foreign-key check waits on one |
 
 ## Deviations from the design and specs (confirm when reviewing)
 
@@ -188,6 +196,8 @@ Each is marked "(planner's call)" and has a one-line reason. The reviewer rules 
 | The controller's brief: "pseudonyms, never AALAI IDs, in audit and events" | Audit follows it. Events carry `identity_id` as Plan 2's events do | `audit`'s `identity.deleted` handler and every Plan 2 subscriber depend on that |
 | The controller's brief: subscribe to `identity.created` | Subscribe to `user.registered` | Identity emits `user.registered` for users. `identity.created` is for businesses, agents and applications |
 | The controller's brief: identity's migrations "with RLS forced" | No RLS (P29) | Identity's migrations have none |
+| §7.6: a `self` route is "the caller's own data only" | Two SELF routes act on another person's data: `PATCH /v1/users/me/dependents/{link_id}` edits the minor's account, and the delegation routes show the other side's display name (P25). Added at final review (S7) | A minor has no login, so their guardian keeps their account (§6). Each side of a delegation chose the link. Both routes stay direct-user only (P11) |
+| §10: audit rows name the person by pseudonym, and in `GET /v1/audit/events` "users see events about themselves" | Under P12 the adult is named on no record when a delegate accepts or resigns, and a minor on none. So when `GET /v1/audit/events` shows events about a person, and not only those the person made as today, an adult still cannot see the delegation changes about them. Added at final review (S7) | P12: user-profile holds no pseudonym secrets, and background paths make no identity call (ruling 36). Handed to Plan 6 and Plan 10 |
 
 ---
 
@@ -274,7 +284,9 @@ From Task 4 on, it also passes `identity=ProfileFakeIdentity()`.
     - `DEFAULT_ACCOUNT = {"display_name": None, "preferred_language": "en"}` and
       `DEFAULT_PREFERENCES = {"channels": ["in_app", "email", "sms"], "quiet_hours": None,
       "notification_opt_outs": []}`. The values are JSON, encrypted with the Global
-      Constraints `aad`.
+      Constraints `aad`. *Amended at final review:* a stored value is read over these
+      defaults, so a row sealed before a field existed reads that field as its default, and
+      an edit of it works (D5: later plans add fields).
     - `AccountStore(master_key_path: Path)` has two methods:
       - `.ensure(conn, identity_id: str) -> bool`: two `insert … on conflict do nothing`
         statements; `True` only when this call created the `users` row.
@@ -342,6 +354,8 @@ From Task 4 on, it also passes `identity=ProfileFakeIdentity()`.
     - after A's `account_enc` is copied into B's row, `AccountStore.read` for B raises
       `ValueError`.
   - `test_me_shows_no_contact_identifiers`: the response keys are exactly the six of `read`.
+    *Amended at final review:* seven from Task 3 on, the six of `read` plus `sections`
+    (ruling R1), and still no mobile or email.
   - `test_subscribes_to_user_registered`: `app.state.subscriptions == ["user.registered"]`.
   - `test_all_routes_classified`: `unclassified_routes(app) == []`.
   - In `tests/test_scripts.py`:
@@ -385,7 +399,8 @@ From Task 4 on, it also passes `identity=ProfileFakeIdentity()`.
     - `quiet_hours(value: dict | None) -> dict | None`: the keys are exactly `start`, `end`
       and `timezone`. Times match `^([01]\d|2[0-3]):[0-5]\d$`, `start != end`, and
       `timezone` is in `zoneinfo.available_timezones()` (computed once). Code
-      `invalid_quiet_hours`.
+      `invalid_quiet_hours`. *Amended at final review:* less `localtime` and `Factory`, and
+      the module refuses to load when the list is empty (P8, as amended).
     - `opt_outs(value: list) -> list[str]`:
       - `"security"` → `security_always_delivered`;
       - otherwise members of `OPTIONAL_CATEGORIES` with no duplicates, returned in
@@ -402,6 +417,9 @@ From Task 4 on, it also passes `identity=ProfileFakeIdentity()`.
     - `display_name: null` clears the name;
     - `preferred_language: null` → 422 `invalid_language`;
     - only the fields present (`model_fields_set`) are applied.
+    - *Amended at final review:* the fields are checked in the body model's field order, so
+      with several bad fields the one declared first decides. It had followed set order,
+      which can change between process starts (F6). The preferences PATCH does the same.
   - **`PATCH /v1/users/me/preferences`** (`direct_user`) takes `{"channels"?,
     "quiet_hours"?: dict | null, "notification_opt_outs"?}`. `quiet_hours: null` turns quiet
     hours off.
@@ -567,7 +585,9 @@ From Task 4 on, it also passes `identity=ProfileFakeIdentity()`.
 - Produces:
   - **Identity.**
     - `POST /internal/v1/identities` adds `"user-profile"` to `services`. An `identifier`
-      is still allowed from `authentication` only.
+      is still allowed from `authentication` only. *Amended at final review:* user-profile
+      may create only kind `user`: any other kind from it is 403 `service_not_allowed`
+      (P15 as amended; `test_user_profile_may_create_only_user_identities`).
     - `GET /internal/v1/identities/{identity_id}` adds `"verified"`: the identifier types
       the identity holds, in the order `["email", "mobile"]`, with no values.
   - **`identity_client.py`.**
@@ -576,7 +596,10 @@ From Task 4 on, it also passes `identity=ProfileFakeIdentity()`.
       - `.get_identity(identity_id: str) -> dict | None`: `{"id", "kind", "did",
         "status", "verified"}`.
     - `HttpIdentityClient(signer, directory)`: a 404 → `None`; a 5xx or no answer → 503
-      `identity_unavailable`.
+      `identity_unavailable`. *Amended at final review:* only `get_identity` reads a 404 as
+      `None`. Any other 4xx → 503 `identity_unavailable` as well, logged at warning with
+      identity's status and error code only (Global Constraints, as amended;
+      `test_an_identity_refusal_is_503_identity_unavailable`).
   - **`guardians.py`.**
     - `@dataclass(frozen=True) GuardianVerification(method: str, verified_at: datetime)`.
     - The `GuardianVerifier` protocol: `.verify(holder_id: str, evidence: dict) ->
@@ -622,20 +645,29 @@ From Task 4 on, it also passes `identity=ProfileFakeIdentity()`.
   - **`POST /v1/users/me/dependents`** (`direct_user`). The body is `{"display_name"
     (required, rules.display_name), "preferred_language"?, "guardian_evidence": dict}`; the
     optional header is `Idempotency-Key`. The steps, in order:
-    1. Check the key: `^[\x21-\x7e]{1,200}$`, else 422 `invalid_idempotency_key`.
-    2. If the key was used before, answer 200 with that link.
-    3. Check the limit in advance: 409 `dependent_limit`.
+    1. Check the name and language (the Task 2 rules), then the key:
+       `^[\x21-\x7e]{1,200}$`, else 422 `invalid_idempotency_key`.
+    2. In one transaction, count the holder's active guardian links, then look the key up.
+       If the key was used before, answer 200 with that link.
+    3. Check the limit in advance, on that count: 409 `dependent_limit`.
     4. `guardian_verifier.verify`.
     5. `identity.create_user_identity()`.
     6. One unit of work:
-       - lock the holder's `users` row, then `ensure` both rows;
-       - check the limit again;
+       - `ensure` the holder's row, then lock it (`lock_holder`, P30);
+       - look the key up again (200 with that link), then check the limit again;
+       - `ensure` the minor's row;
        - `update_account` on the minor's row (so a `user.registered` that arrived first
          cannot lose the name);
        - `add_guardian_link`;
        - emit `dependent.linked` with `{"link_id", "type", "holder_id", "dependent_id"}`;
        - audit `user_profile.dependent.added` (resource `dependent_link`/`dep_…`, details
          `{"type": "guardian", "verification_method"}`).
+
+    *Amended at final review:* these are the steps as built. The plan had the key lookup
+    before the count, and step 6 locking the holder's row before `ensure`. Counting first
+    means the lookup sees any link the count included, so a tap racing one with the same
+    key for the last place gets that link, not 409 (Task 4 ruling). A lock on a missing row
+    locks nothing, so the row is ensured first.
 
     The answer is 201 with the item. If the unique key index loses a race, the request
     answers 200 with the winner's link, and the identity minted for the loser stays
@@ -737,30 +769,50 @@ From Task 4 on, it also passes `identity=ProfileFakeIdentity()`.
     - `created_at timestamptz not null default now()` and `expires_at timestamptz not
       null`;
     - `accepted_at timestamptz` and `accepted_link_id text references dependents`;
-    - `cancelled_at timestamptz`.
+    - `cancelled_at timestamptz`;
+    - `check ((accepted_at is null) = (accepted_link_id is null))` (an accepted invite made
+      a link) and `check (accepted_at is null or cancelled_at is null)` (used or cancelled,
+      never both).
 
-    Index: `(dependent_id) where accepted_at is null and cancelled_at is null`.
+    Indexes: `(dependent_id) where accepted_at is null and cancelled_at is null`, and
+    `dependents_active_delegates` on `dependents (dependent_id) where type =
+    'family_delegate' and status = 'active'` (an adult's delegates, listed and counted).
+    Two people may each be the other's delegate.
+
+    *Amended at final review:* the two checks, the second index and mutual delegation are as
+    built (Task 5 ruling: integrity backstops, and nothing forbids mutual links). Because
+    of the first check and the foreign keys, erasure deletes invite rows rather than
+    detaching them (see the hand-over to Plan 6).
   - **`delegations.py`.**
     - `create_invite(conn, dependent_id, *, now: datetime, ttl_s: int) -> tuple[str, str,
       datetime]`: returns `(invite_id, code, expires_at)`. The code is
       `secrets.token_urlsafe(32)`, stored as `sha256(code).hexdigest()`.
-    - `accept_invite(conn, code, delegate_id, *, now) -> tuple[str, str]`: returns
-      `(link_id, grantor_id)`. The steps:
-      1. `select … for update` the invite by hash;
+    - `accept_invite(conn, code, delegate_id, *, now, max_delegates) -> tuple[str, str]`:
+      returns `(link_id, grantor_id)`. The steps:
+      1. strip the whitespace around the code, then `select … for update` the invite by
+         hash;
       2. if it is unknown, accepted, cancelled or expired → 404 `invite_not_found` (codes
-         over 100 characters get the same answer without hashing);
+         over 100 characters, or not ASCII, get the same answer without hashing);
       3. the grantor is the caller → 409 `cannot_delegate_to_self`;
-      4. an active link already exists → 409 `already_delegated`;
-      5. the grantor's `users` row is locked and has `max_delegates` → 409
-         `delegate_limit`;
-      6. otherwise mark the invite accepted and insert the `family_delegate` link (holder =
-         the delegate).
+      4. lock the grantor's `users` row (`lock_holder`);
+      5. an active link already exists → 409 `already_delegated`;
+      6. the grantor has `max_delegates` → 409 `delegate_limit`;
+      7. otherwise insert the `family_delegate` link (holder = the delegate), then mark the
+         invite accepted with its ID.
 
-      A refusal leaves the invite unconsumed.
-    - `cancel_invite(conn, invite_id, caller_id) -> bool`.
-    - `end_delegation(conn, link_id, caller_id) -> tuple[dict, str] | None`: returns the
-      link and the reason. The reason is `revoked` when the caller is the adult and
+      A refusal leaves the invite unconsumed. *Amended at final review:* these are the
+      steps as built. The grantor's row is locked before the `already_delegated` check: one
+      person accepting two of an adult's invites at once otherwise got a 500 from the
+      one-active-link index (Task 5 ruling). A pasted code often brings a space or a line
+      break, which is not part of it (F4). `max_delegates` and `now` are keyword arguments
+      because the data layer reads no settings and every time comes from the app clock
+      (Task 5 ruling).
+    - `cancel_invite(conn, invite_id, caller_id, *, now) -> bool`.
+    - `end_delegation(conn, link_id, caller_id, *, now) -> tuple[dict, str] | None`: returns
+      the link and the reason. The reason is `revoked` when the caller is the adult and
       `resigned` when the caller is the delegate. Guardian links → `None`.
+    - *Amended at final review:* `cancel_invite` and `end_delegation` take `now` as a
+      keyword argument, as `accept_invite` does (Task 5 ruling).
   - **Routes** (`direct_user`; codes travel only in bodies):
     - `POST /v1/users/me/delegations` takes `{}` and answers 201 `{"invite_id",
       "invite_code", "expires_at"}`. 409 `invite_limit` and 409 `delegate_limit` are
@@ -839,6 +891,11 @@ From Task 4 on, it also passes `identity=ProfileFakeIdentity()`.
       the current comprehension would give `aalaipf_user-profile_test`.
     - Start order: events, audit, identity, authentication, **user-profile**, then
       `p.wait_for_subscription("user-profile")`, then probe and gateway.
+    - *Amended at final review:* the fixture also raises the gateway's rate limits,
+      `AALAI_GATEWAY_RATE_LIMIT_OTP=1000` and `AALAI_GATEWAY_RATE_LIMIT_ALL=10000`. Every
+      E2E request comes from 127.0.0.1, and the suite's registrations used the whole
+      20-a-minute OTP limit (T1). The gateway honours the two settings outside prod, and in
+      prod refuses to start with either changed.
   - **The boundary test.** The expected package set adds `aalai_user_profile`.
   - **FEATURES.md, Versioning.** The first two platform bullets become exactly:
     - "The platform MINOR counts merged plans, in merge order: the Nth plan merged to `main`
@@ -882,6 +939,10 @@ From Task 4 on, it also passes `identity=ProfileFakeIdentity()`.
       3. The adult ends it, and `dependent.unlinked` reaches the events log.
   - In `test_identity_auth.py`: `test_logout_denies_next_request_everywhere` (Review Focus 5)
     also expects `GET /v1/users/me` → 401 within 1 s after sign-out.
+    *Amended at final review:* each service's next request, `GET /v1/users/me` included,
+    answers 401 `session_revoked` with no retry, but only the first is timed against the
+    1 s budget. The budget is for how fast the sign-out is seen; when it covered all five
+    requests, each new service added a round trip to it (T6).
 - [ ] **Step 2:** `.venv/bin/pytest -m e2e -v`. Expected: the new tests FAIL.
 - [ ] **Step 3:** Wire up the conftest, then update the README and the FEATURES Versioning
   text.
@@ -896,33 +957,112 @@ From Task 4 on, it also passes `identity=ProfileFakeIdentity()`.
 
 ## Handed to later plans
 
+*Amended at final review:* rewritten from the final review (S1, S2, S6, S7) and its rulings, so
+that each later plan gets exact requirements, one per line. The lines that were true are kept.
+
 - **Plan 4 (business-profile)** keeps business profiles.
 - **Plan 3 (authorization and tenancy).**
   - *Authorization.* Its ABAC rule "dependents only within the guardian's scope" learns
-    links from `dependent.linked` and `dependent.unlinked`. Links made before it subscribes
-    are replayed from the events log. It defines delegate scopes (Plan 4a records none).
-  - Before a delegation carries any authority, creating an invite must need a recent
-    sign-in.
+    links from `dependent.linked` and `dependent.unlinked`.
+  - Nothing replays events today: an event reaches only the subscribers that exist when it
+    is published. Plan 3 must backfill the links made before it subscribes (its draft's
+    Task 11 builds `POST /internal/v1/replays` for `dependent.linked` and
+    `dependent.unlinked`).
+  - Authority derived from a link checks both identities' status at decision time:
+    user-profile does not track suspension (F12).
+  - identity's `GET /internal/v1/identities/{id}` is open to every service and now answers
+    which contact types are verified (X-2). The Plan 3 task that first calls it from tenancy
+    narrows it to `services=("authentication", "user-profile", "tenancy")`, with a refusal
+    test.
+  - **Before a delegation carries any authority** (it carries none in v0.3.0):
+    - define delegate scopes (Plan 4a records none, P22);
+    - require a recent sign-in to make an invite;
+    - decide whether any holder of a code may accept it (P21), or invites are bound to a
+      person;
+    - give the adult something to recognise the delegate by: a person with no display name
+      can accept, and is then shown by AALAI ID only (F8);
+    - answer the maker's cancel of an invite accepted a moment earlier with 409 and the
+      link, not 404 (X-4);
+    - notify the adult when a delegate accepts (with Plan 8).
 - **Plan 5 (data-vault).**
-  - After each section write it calls `PUT /internal/v1/vault-sections` with
-    the section's version.
+  - After each section write it calls `PUT /internal/v1/vault-sections` with the section's
+    version.
+  - With Plan 3, decide how a guardian acts for a minor's vault: design §6 has the guardian
+    hold the minor's vault keys, and no route here takes a token that acts for another
+    person (P11, S6).
 - **Plan 6 (consent and deletion).** This plan needs these, as Plan 2's ruling 2 did:
   - **Minors.** The guardian approves consent for the minor. The age-18 claim needs age
     evidence (the server holds no date of birth), hands the keys over, ends the guardian
     link with `dependent.unlinked` reason `claimed`, and grants must be re-confirmed within
     30 days.
-  - **An `identity.deleted` handler** (source `identity`). It deletes the identity's
-    `users`, `user_preferences` and `user_profiles` rows, deletes its open invites, and ends
-    every link it is in, emitting `dependent.unlinked` with reason `deleted`.
-  - **No resurrection.** `ensure` must refuse to recreate an account for an erased identity,
-    for example through a tombstone table.
-  - **Orphans.** Minor identities minted by an add that failed afterwards, or that lost an
-    idempotency race, are swept.
+  - **An `identity.deleted` handler** (source `identity`), in one transaction and in this
+    order (S1/D1):
+    1. delete every `delegation_invites` row where the person is the adult, in every state,
+       and every invite whose `accepted_link_id` is a link the person is on;
+    2. delete (not end) every `dependents` row the person is on, emitting
+       `dependent.unlinked` with reason `deleted`;
+    3. delete the person's `user_profiles` and `user_preferences` rows, then their `users`
+       row.
+
+    Why: the foreign keys have no `ON DELETE`, so an ended link or a spent invite still
+    blocks the delete. An invite can be detached without reopening its code only by nulling
+    `accepted_link_id` and `accepted_at` and setting `cancelled_at` in one update (the 0004
+    check). The final review's verifier reproduced each failing order on a throwaway
+    database.
+  - Decide the fate of a minor whose only guardian is erased: their link row goes, and no
+    one can reach their identity.
+  - **Orphans.** Minor identities minted by an add that failed afterwards, that lost an
+    idempotency race, or that raced other adds over the limit (identities are minted before
+    the limit lock, X-1) are linked to no one. Each has a `users` row and an account row
+    (`user.registered` creates them), and the orphan sweep deletes both.
+  - **Before a real `GuardianVerifier` is enabled** (F1):
+    - `Idempotency-Key` becomes required on `POST /v1/users/me/dependents`, and the
+      console's form sends one (its proxy passes no headers today);
+    - one guardian's adds are serialised before the mint (X-1);
+    - a guardian can end a link added in error (end_reason `removed`, with
+      `dependent.unlinked`), leaving the minor to the orphan sweep.
+  - Once guardian links can end: a replayed `Idempotency-Key` answers only with an active
+    guardian link (today it answers with the link whatever its status), and the dependent
+    PATCH locks the link row.
+  - Before adding end reasons, add check constraints that tie status `ended` to `ended_at`,
+    `end_reason` to the known reasons, and `verified_at` to guardian links (D4).
+  - **No resurrection.** `ensure` must not recreate an account for an erased identity, for
+    example through a tombstone table.
+  - Subscribers to `user.registered` must expect minors and orphans: people with no
+    identifier and no login (F10).
+  - **`profile.updated` refreshes authorized context** (design §5.8), read here as the
+    Consent Manager's: what a requester is authorized to see is its grants and data
+    packages (§7.2), kept current by ongoing grants (§7.3 step 5), and a person's name and
+    preferences reach a requester only through a grant (§7.5). Plan 6 writes that handler.
+  - Audit visibility (deviation table): decide how records of a delegate's accept or
+    resignation, and of a minor's add, name the adult or the minor, so that each can see
+    them (P12 names only the actor).
 - **Plan 8 (notifications).**
-  - It reads preferences through a new user-profile internal endpoint, keeping any cache
-    fresh by `profile.updated`.
+  - It reads the display name, preferred language and preferences through a new
+    user-profile internal endpoint, keeping any cache fresh by `profile.updated`.
+  - That endpoint creates the account, or answers the defaults, for a person with no
+    account row.
   - It skips channels with no verified destination.
   - `security` ignores channels, quiet hours and opt-outs.
-  - It tells the adult when a delegate accepts.
-- **Plan 10.** `GET /internal/v1/identities/{id}` carries AALAI IDs in the path, which
-  reaches the access logs (with Plan 2's other access-log items).
+  - Notices about a minor go to their guardian: a minor has no destination and no login.
+  - It defines what quiet hours mean across daylight-saving changes, and whether a
+    whole-day window is wanted (user-profile refuses start == end today).
+  - It sends no welcome notice to minors and orphans, who arrive as `user.registered` too
+    (F10).
+  - It tells the adult when a delegate accepts (with Plan 3).
+- **Plan 10 (hardening).**
+  - `GET /internal/v1/identities/{id}` carries AALAI IDs in the path, which reaches the
+    access logs (with Plan 2's other access-log items).
+  - A retention sweep of used, cancelled and expired invite rows (Task 5 ruling).
+  - Services refuse to start unless `AALAI_ENV` is set explicitly: it defaults to `dev`, and
+    every prod guard, the guardian verifier's included, fails open when it is unset (F11).
+  - The master key: `LocalKeyManager.load_or_create` makes a new key when the file is
+    missing, which makes every sealed row unreadable, so outside dev it must refuse when
+    sealed rows exist.
+  - CI installs Node explicitly (the console's Node tests skip silently without it), and
+    pins dependency versions.
+  - `Cache-Control: no-store` platform-wide (user-profile sets it now, X-3).
+  - Prod rate limits an operator can tune: today prod refuses to start with a changed
+    `AALAI_GATEWAY_RATE_LIMIT_ALL` or `AALAI_GATEWAY_RATE_LIMIT_OTP` (T1 ruling).
+  - `GET /v1/audit/events` lists only what the caller did. When it lists events about a
+    person (§10), it needs Plan 6's answer on audit visibility.
