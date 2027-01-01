@@ -5,6 +5,30 @@ All notable changes to the AALAI platform. The format follows
 [Semantic Versioning](https://semver.org/spec/v2.0.0.html). [FEATURES.md](FEATURES.md)
 lists what each component does and its current version.
 
+## [0.3.0-alpha.7] - 2027-01-01
+
+Plan 4a: fixes from the whole-branch review, and the record of Plan 4a's decisions.
+
+### Added
+- **aalai-gateway 0.3.0:** the two rate limits are settings: `AALAI_GATEWAY_RATE_LIMIT_ALL` (every request, default 300 a minute per client IP) and `AALAI_GATEWAY_RATE_LIMIT_OTP` (paths under `/v1/auth/otp`, default 20). Outside prod they can be changed, and the E2E suite raises them for its own gateway. In prod a changed value stops the gateway from starting.
+- `documentation/plans/2026-12-31-plan-04a-user-profile-rulings.md`: every decision taken while executing Plan 4a and every deferred minor, with what the final review did about each.
+
+### Fixed
+- **aalai-user-profile 0.5.1:**
+  - An invite code pasted with a space or a newline around it is accepted.
+  - An account saved before a field existed reads that field's default, so a field a later plan adds to the account or the preferences cannot break older accounts.
+  - When identity refuses user-profile's own call (for example after a service-key change), the person gets 503 `identity_unavailable`, not identity's 401 or 403 with an internal message.
+  - Display names also refuse the Hangul filler characters, private-use characters, noncharacters and lone surrogates, which show as blank or break a page. A lone surrogate no longer causes a 500.
+  - Quiet hours refuse the time-zone names `localtime` and `Factory`, and the service does not start on a host with no time-zone database.
+  - A request with two invalid fields names the same field every time.
+  - Every answer carries `Cache-Control: no-store`, so no browser or proxy keeps an invite code or a person's details.
+
+### Changed
+- The Plan 4a document matches the code where the two had drifted, and its hand-overs to Plans 3, 5, 6, 8 and 10 are exact. Among them is the order in which Plan 6 must delete a person's invites and links so that erasure succeeds; the review reproduced the failure of the old order on a throwaway database.
+- A delegation gives the delegate no authority yet. FEATURES and the 0.3.0-alpha.5 entry below now say so; they read as if authorization already enforced delegate scopes.
+- Tests compare the whole Postman collection with what the code builds (except the sample bodies), check every restricted internal route's caller list, run the dev console's two user-profile checks, and time only the first refusal in the sign-out test.
+- `README.md` gives the real database names (for example `aalaipf_user_profile`), says when to rebuild the API reference, and lists the two rate-limit settings.
+
 ## [0.3.0-alpha.6] - 2027-01-01
 
 Plan 4a, Task 6: user-profile wired end to end, and the API reference.
@@ -27,7 +51,7 @@ Plan 4a, Task 5: family delegates.
   - An unknown, used, cancelled or expired code gets the same 404.
   - An adult can have up to 10 family delegates and 10 open invites. Accepting your own code, a second link to the same person, or a full list is refused, and the invite stays usable.
   - The adult revokes a delegate, or the delegate resigns. `dependent.linked` and `dependent.unlinked` carry IDs, the link type and the reason only.
-  - A delegation records no scopes yet. Delegate scopes are enforced by authorization (Plan 3).
+  - A delegation gives the delegate no authority yet. Authorization (Plan 3) will define and enforce delegate scopes.
   - Two people who accept each other's invites at the same moment both succeed: the limit lock no longer blocks a foreign-key check.
 - **aalai-dev-console 0.17.0:** the Dependents tab invites, accepts, lists and ends family delegates. "What's built" makes an invite and cancels it, without showing its code.
 
@@ -362,6 +386,7 @@ This is the Plan 1 foundation: the service framework, the API gateway, and the e
   - internal APIs are blocked, and headers that clients could spoof are stripped.
 - Tooling: a local runner (`scripts/dev.sh`), cross-service end-to-end tests and CI.
 
+[0.3.0-alpha.7]: https://github.com/mrachariyaai/aalai_user_management-/compare/v0.3.0-alpha.6...v0.3.0-alpha.7
 [0.3.0-alpha.6]: https://github.com/mrachariyaai/aalai_user_management-/compare/v0.3.0-alpha.5...v0.3.0-alpha.6
 [0.3.0-alpha.5]: https://github.com/mrachariyaai/aalai_user_management-/compare/v0.3.0-alpha.4...v0.3.0-alpha.5
 [0.3.0-alpha.4]: https://github.com/mrachariyaai/aalai_user_management-/compare/v0.3.0-alpha.3...v0.3.0-alpha.4

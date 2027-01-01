@@ -1,6 +1,6 @@
 # AALAI Platform: Feature List
 
-Platform version: **0.3.0-alpha.6** (history in [CHANGELOG.md](CHANGELOG.md))
+Platform version: **0.3.0-alpha.7** (history in [CHANGELOG.md](CHANGELOG.md))
 
 ## Versioning
 
@@ -26,10 +26,10 @@ Platform version: **0.3.0-alpha.6** (history in [CHANGELOG.md](CHANGELOG.md))
 | Component | Feature | Version | Status | Since |
 | --- | --- | --- | --- | --- |
 | `aalai-common` | Service framework (shared library) | 0.3.1 | Active | 0.1.0 |
-| `aalai-gateway` | API gateway (the only public entry point) | 0.2.1 | Active | 0.1.0 |
+| `aalai-gateway` | API gateway (the only public entry point) | 0.3.0 | Active | 0.1.0 |
 | `aalai-identity` | PF-01 Identity | 0.8.1 | Core done (Plan 2) | 0.2.0-alpha.1 |
 | `aalai-authentication` | PF-02 Authentication | 0.8.0 | Core done (Plan 2) | 0.2.0-alpha.7 |
-| `aalai-user-profile` | PF-03 User Profile | 0.5.0 | In progress (Plan 4a) | 0.3.0-alpha.1 |
+| `aalai-user-profile` | PF-03 User Profile | 0.5.1 | In progress (Plan 4a) | 0.3.0-alpha.1 |
 | `aalai-events` | PF-11 Events | 0.1.0 | Core done | 0.1.0 |
 | `aalai-audit` | PF-12 Audit | 0.2.0 | Core done | 0.1.0 |
 | `aalai-dev-console` | Dev console (testing UI, dev only) | 0.17.0 | Active, grows each task | 0.2.0-alpha.4 |
@@ -81,6 +81,7 @@ The tag in brackets is the version that added the feature: `[component version �
 - `[0.1.0 · 0.1.0]` Header handling: headers that clients could spoof are stripped or overwritten, and the client IP comes from the socket peer.
 - `[0.2.0 · 0.2.0-alpha.1]` `/.well-known/did.json` is routed to identity.
 - `[0.2.1 · 0.3.0-alpha.4]` The unused `/v1/dependents` route is gone. Dependents are under `/v1/users/me/dependents`, which goes to user-profile.
+- `[0.3.0 · 0.3.0-alpha.7]` The two rate limits are settings: `AALAI_GATEWAY_RATE_LIMIT_ALL` (every request, default 300 a minute per client IP) and `AALAI_GATEWAY_RATE_LIMIT_OTP` (paths under `/v1/auth/otp`, default 20). Outside prod they can be changed; in prod a changed value stops the gateway from starting.
 
 ### PF-01 Identity (`aalai-identity`)
 
@@ -220,7 +221,15 @@ The tag in brackets is the version that added the feature: `[component version �
   - An unknown, used, cancelled or expired code gets the same 404.
   - Up to 10 delegates and 10 open invites per adult. A refused accept leaves the invite usable.
   - The adult revokes, or the delegate resigns. `dependent.unlinked` carries IDs and the reason only.
-  - A delegation records no scopes yet: authorization (Plan 3) enforces delegate scopes.
+  - A delegation gives the delegate no authority yet. Authorization (Plan 3) will define and enforce delegate scopes.
+- `[0.5.1 · 0.3.0-alpha.7]` Review fixes:
+  - a pasted invite code may have spaces or a newline around it;
+  - an account saved before a field existed reads that field's default;
+  - identity refusing user-profile's own call gives the person 503 `identity_unavailable`;
+  - display names also refuse Hangul fillers, private-use characters, noncharacters and lone surrogates;
+  - quiet hours refuse `localtime` and `Factory`;
+  - two invalid fields always name the same one;
+  - every answer carries `Cache-Control: no-store`.
 
 ### PF-11 Events (`aalai-events`)
 
