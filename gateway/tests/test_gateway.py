@@ -274,6 +274,62 @@ def test_rate_limit_ignores_client_forwarded_for(env):
     assert c.post("/v1/auth/otp/send", json={}, headers={"X-Forwarded-For": "10.9.9.9"}).status_code == 429
 
 
+# The two limits are gateway settings: (the request each one counts, its default).
+RATE_LIMITS = {"rate_limit_otp": (("POST", "/v1/auth/otp/send"), 20), "rate_limit_all": (("GET", "/v1/users/me"), 300)}
+
+
+def _gateway(tmp_path, env_name: str, gateway: GatewaySettings | None):
+    """The gateway as ``main`` builds it in ``env_name``: with ``gateway=None`` its settings come from the
+    environment."""
+    services = tmp_path / "services.json"
+    services.write_text(json.dumps({n: f"http://{n}.test" for n in UPSTREAMS}))
+    settings = ServiceSettings(service_name="gateway", port=0, env=env_name, services_file=services,
+                               keys_dir=tmp_path / "keys")
+    return build_app(settings, gateway=gateway, kv=MemoryKV(), transport=httpx.MockTransport(Upstreams()),
+                     clock=Clock())
+
+
+def test_rate_limits_are_settings_with_the_defaults(monkeypatch):
+    assert (GatewaySettings().rate_limit_all, GatewaySettings().rate_limit_otp) == (300, 20)
+    monkeypatch.setenv("AALAI_GATEWAY_RATE_LIMIT_ALL", "10000")
+    monkeypatch.setenv("AALAI_GATEWAY_RATE_LIMIT_OTP", "1000")
+    assert (GatewaySettings().rate_limit_all, GatewaySettings().rate_limit_otp) == (10000, 1000)
+
+
+@pytest.mark.parametrize("env_name", ["dev", "test"])
+@pytest.mark.parametrize("setting, limit", [("rate_limit_otp", 25), ("rate_limit_all", 7)])
+def test_rate_limits_can_change_outside_prod(tmp_path, env_name, setting, limit):
+    (method, path), _ = RATE_LIMITS[setting]
+    with TestClient(_gateway(tmp_path, env_name, GatewaySettings(**{setting: limit})),
+                    raise_server_exceptions=False) as c:
+        for _ in range(limit):
+            assert c.request(method, path, json={}).status_code == 200
+        refused = c.request(method, path, json={})
+        assert refused.status_code == 429 and refused.json()["error"]["code"] == "rate_limited"
+
+
+@pytest.mark.parametrize("setting", RATE_LIMITS)
+def test_prod_refuses_a_changed_rate_limit(tmp_path, setting):
+    _, default = RATE_LIMITS[setting]
+    for value in (default * 50, default - 1):
+        with pytest.raises(ValueError, match=f"AALAI_GATEWAY_{setting.upper()}"):
+            _gateway(tmp_path, "prod", GatewaySettings(**{setting: value}))
+
+
+def test_prod_refuses_a_rate_limit_changed_in_the_environment(tmp_path, monkeypatch):
+    monkeypatch.setenv("AALAI_GATEWAY_RATE_LIMIT_OTP", "1000")  # as the E2E stack sets it
+    with pytest.raises(ValueError, match="AALAI_GATEWAY_RATE_LIMIT_OTP"):
+        _gateway(tmp_path, "prod", None)
+
+
+def test_prod_runs_the_default_rate_limits(tmp_path):
+    with TestClient(_gateway(tmp_path, "prod", GatewaySettings(rate_limit_otp=20)),  # the default, named: accepted
+                    raise_server_exceptions=False) as c:
+        for _ in range(20):
+            assert c.post("/v1/auth/otp/send", json={}).status_code == 200
+        assert c.post("/v1/auth/otp/send", json={}).status_code == 429
+
+
 def test_cors_allows_portal_origins_only(env):
     c = env["client"]
     for origin in ["http://localhost:3100", "http://localhost:3103", "http://127.0.0.1:3101"]:

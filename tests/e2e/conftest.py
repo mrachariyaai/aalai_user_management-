@@ -130,7 +130,9 @@ def platform(pg, tmp_path_factory):
                 "AALAI_REDIS_URL": redis.url, "AALAI_OUTBOX_INTERVAL_S": "0.2", "PYTHONUNBUFFERED": "1",
                 # Tokens are issued and checked under the gateway's public address.
                 "AALAI_AUTH_ISSUER": DIRECTORY["gateway"],
-                "AALAI_GATEWAY_EXTRA_ROUTES": json.dumps([["/v1/probe", "probe"]])})
+                "AALAI_GATEWAY_EXTRA_ROUTES": json.dumps([["/v1/probe", "probe"]]),
+                # Every E2E request comes from 127.0.0.1: the suite would otherwise share one client's limits.
+                "AALAI_GATEWAY_RATE_LIMIT_OTP": "1000", "AALAI_GATEWAY_RATE_LIMIT_ALL": "10000"})
     p = Platform(root, env, db_urls, keys)
     try:
         p.start("events")

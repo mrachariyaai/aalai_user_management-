@@ -24,7 +24,7 @@ from aalai_common.observability import RequestContextMiddleware, configure_loggi
 
 from . import SERVICE_NAME, __version__
 from .proxy import forward
-from .ratelimit import FixedWindowLimiter
+from .ratelimit import ALL_LIMIT, OTP_LIMIT, FixedWindowLimiter, bucket_limits
 from .routes import ROUTES, is_forbidden_path, resolve
 
 PORTAL_ORIGINS = [f"http://{host}:{port}" for host in ("localhost", "127.0.0.1") for port in range(3100, 3104)]
@@ -43,19 +43,39 @@ class GatewaySettings(BaseSettings):
     cors_origins: list[str] = PORTAL_ORIGINS
     upstream_timeout_s: float = 30.0
     readiness_timeout_s: float = 2.0
+    # Requests per client IP in each 60 s window. Outside prod they may change (the E2E stack raises them).
+    rate_limit_all: int = ALL_LIMIT
+    rate_limit_otp: int = OTP_LIMIT
+
+
+RATE_LIMIT_SETTINGS = ("rate_limit_all", "rate_limit_otp")
+
+
+def check_rate_limits(env: str, gw: GatewaySettings) -> None:
+    """Prod runs the default rate limits. A changed one there fails start-up rather than being ignored: prod never
+    runs with limits other than the ones its operator set."""
+    if env != "prod":
+        return
+    for name in RATE_LIMIT_SETTINGS:
+        default = GatewaySettings.model_fields[name].default
+        if getattr(gw, name) != default:
+            raise ValueError(f"AALAI_GATEWAY_{name.upper()} cannot be changed in prod: it stays {default} requests "
+                             "a minute per client IP")
 
 
 def build_app(settings: ServiceSettings, *, gateway: GatewaySettings | None = None, kv: KV | None = None,
               transport: httpx.AsyncBaseTransport | None = None,
               clock: Callable[[], float] = time.time) -> FastAPI:
     gw = gateway or GatewaySettings()
+    check_rate_limits(settings.env, gw)
     directory = ServiceDirectory.load(settings.services_file)
     routes = list(ROUTES) + [tuple(r) for r in gw.extra_routes]
     upstreams = sorted({svc for _, svc in routes})
     for svc in upstreams:
         if svc not in directory.names():
             raise ValueError(f"route target {svc!r} is not in the service directory")
-    limiter = FixedWindowLimiter(kv or RedisKV(settings.redis_url, prefix="aalai:gateway:"), clock=clock)
+    limiter = FixedWindowLimiter(kv or RedisKV(settings.redis_url, prefix="aalai:gateway:"), clock=clock,
+                                 limits=bucket_limits(gw.rate_limit_all, gw.rate_limit_otp))
 
     @asynccontextmanager
     async def lifespan(app: FastAPI):
