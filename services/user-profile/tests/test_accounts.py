@@ -167,3 +167,24 @@ def test_subscribes_to_user_registered(env):
 
 def test_all_routes_classified(env):
     assert unclassified_routes(env["app"]) == []
+
+
+def test_no_answer_is_stored_by_a_cache(env, monkeypatch):
+    """Every answer holds account data, links or a code shown once, or says that one exists: none may be kept by a
+    browser or a proxy, whatever the route or the answer, a 500 included."""
+    x = new_id("usr")
+    auth = env["user_auth"](x)
+    client = env["client"]
+    answers = [env["deliver"](_registered(x)),  # an internal route's
+               client.get("/v1/users/me", headers=auth),
+               client.post("/v1/users/me/delegations", json={}, headers=auth),
+               client.get("/v1/users/me/dependents", headers=auth),
+               client.get("/v1/users/me/delegations", headers=auth),
+               client.get("/v1/users/me"),  # 401: no token
+               client.patch(f"/v1/users/me/dependents/{new_id('dep')}", json={}, headers=auth),  # 404
+               client.patch("/v1/users/me", json={"display_name": ""}, headers=auth),  # 422
+               client.get("/v1/no-such-route", headers=auth)]
+    monkeypatch.setattr(env["app"].state.accounts, "read", lambda *args: 1 / 0)
+    answers.append(client.get("/v1/users/me", headers=auth))
+    assert [r.status_code for r in answers] == [200, 200, 201, 200, 200, 401, 404, 422, 404, 500]
+    assert [r.headers.get("cache-control") for r in answers] == ["no-store"] * len(answers)

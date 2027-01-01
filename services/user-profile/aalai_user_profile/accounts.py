@@ -1,6 +1,7 @@
 """A person's account row and preferences: JSON values, encrypted and bound to their identity."""
 from __future__ import annotations
 
+import copy
 import json
 from pathlib import Path
 
@@ -47,8 +48,8 @@ class AccountStore:
             {"id": identity_id}).mappings().first()
         if row is None:
             return None
-        account = self._open(row["account_enc"], _account_aad(identity_id))
-        preferences = self._open(row["preferences_enc"], _preferences_aad(identity_id))
+        account = self._open(row["account_enc"], _account_aad(identity_id), DEFAULT_ACCOUNT)
+        preferences = self._open(row["preferences_enc"], _preferences_aad(identity_id), DEFAULT_PREFERENCES)
         return {"aalai_id": identity_id, **account, "preferences": preferences,
                 "created_at": row["created_at"], "updated_at": row["updated_at"]}
 
@@ -58,7 +59,7 @@ class AccountStore:
         stored = conn.execute(text("select account_enc from users where id = :id for update"),
                               {"id": identity_id}).scalar_one()
         aad = _account_aad(identity_id)
-        account, fields = self._apply(stored, aad, changes)
+        account, fields = self._apply(stored, aad, DEFAULT_ACCOUNT, changes)
         if fields:
             conn.execute(text("update users set account_enc = :enc, updated_at = now() where id = :id"),
                          {"id": identity_id, "enc": self._seal(account, aad)})
@@ -70,7 +71,7 @@ class AccountStore:
             "select preferences_enc from user_preferences where identity_id = :id for update"),
             {"id": identity_id}).scalar_one()
         aad = _preferences_aad(identity_id)
-        preferences, fields = self._apply(stored, aad, changes)
+        preferences, fields = self._apply(stored, aad, DEFAULT_PREFERENCES, changes)
         if fields:
             conn.execute(text("update user_preferences set preferences_enc = :enc, updated_at = now()"
                               " where identity_id = :id"),
@@ -78,16 +79,18 @@ class AccountStore:
             conn.execute(text("update users set updated_at = now() where id = :id"), {"id": identity_id})
         return fields
 
-    def _apply(self, token: str, aad: str, changes: dict) -> tuple[dict, list[str]]:
-        value = self._open(token, aad)
+    def _apply(self, token: str, aad: str, defaults: dict, changes: dict) -> tuple[dict, list[str]]:
+        value = self._open(token, aad, defaults)
         fields = sorted(name for name, new in changes.items() if value[name] != new)
         return {**value, **changes}, fields
 
     def _seal(self, value: dict, aad: str) -> str:
         return self._cipher.encrypt(json.dumps(value), aad=aad)
 
-    def _open(self, token: str, aad: str) -> dict:
-        return json.loads(self._cipher.decrypt(token, aad=aad))
+    def _open(self, token: str, aad: str, defaults: dict) -> dict:
+        """The stored value over the defaults: a row sealed before a field existed reads as that field's default (a
+        copy, so that no caller can change the defaults)."""
+        return {**copy.deepcopy(defaults), **json.loads(self._cipher.decrypt(token, aad=aad))}
 
 
 def create_if_missing(uow: UoW, accounts: AccountStore, identity_id: str, trigger: str) -> None:

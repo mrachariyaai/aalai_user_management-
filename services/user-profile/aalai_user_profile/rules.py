@@ -12,23 +12,44 @@ CHANNELS = ("in_app", "email", "sms", "whatsapp", "push")
 CATEGORIES = ("security", "transactional", "marketing")
 OPTIONAL_CATEGORIES = ("transactional", "marketing")  # design §10: security notices always deliver
 
-# Refused anywhere in a display name: controls (Cc), surrogates (Cs), line and paragraph separators (Zl, Zp) and
-# invisible format characters (Cf: direction controls, the BOM, zero-width space...). ZWNJ and ZWJ are Cf too, but
-# stay: names need them. A name also needs a letter or digit, so that it cannot be blank to the eye.
-_REFUSED_CATEGORIES = ("Cc", "Cs", "Cf", "Zl", "Zp")
+# Refused anywhere in a display name: controls (Cc), surrogates (Cs), private-use characters (Co), line and paragraph
+# separators (Zl, Zp) and invisible format characters (Cf: direction controls, the BOM, zero-width space...), except
+# ZWNJ and ZWJ, which names need. Refused too: the Hangul fillers, letters (Lo) that show nothing, and the 66
+# noncharacters, which are never text. Other unassigned characters (Cn) are kept: Python 3.10 knows Unicode 13, so a
+# character assigned since, a new emoji for one, reads as unassigned. A name also needs a letter or digit, so that it
+# cannot be blank to the eye.
+_REFUSED_CATEGORIES = ("Cc", "Cs", "Co", "Cf", "Zl", "Zp")
 _JOINERS = ("\u200c", "\u200d")
+_HANGUL_FILLERS = ("\u115f", "\u1160", "\u3164", "\uffa0")
 _LANGUAGE = re.compile(r"[A-Za-z]{2,3}(-[A-Za-z]{4})?(-([A-Za-z]{2}|[0-9]{3}))?")
 _TIME = re.compile(r"([01]\d|2[0-3]):[0-5]\d", re.ASCII)
-_TIMEZONES = frozenset(zoneinfo.available_timezones())
+# zoneinfo lists every time-zone file it finds. Two are no place's time: "localtime", the system's link to the
+# machine's own zone, and "Factory", IANA's placeholder. Everything else it lists is an IANA zone or link.
+_NOT_PLACES = frozenset({"localtime", "Factory"})
+
+
+def _time_zones(listed) -> frozenset[str]:
+    zones = frozenset(listed) - _NOT_PLACES
+    if not zones:  # no database: every time zone would be refused
+        raise RuntimeError("No time-zone database: install the tzdata package (the system's, or tzdata from PyPI)")
+    return zones
+
+
+_TIMEZONES = _time_zones(zoneinfo.available_timezones())
+
+
+def _refused_in_a_name(c: str) -> bool:
+    point = ord(c)
+    return ((unicodedata.category(c) in _REFUSED_CATEGORIES and c not in _JOINERS) or c in _HANGUL_FILLERS
+            or 0xFDD0 <= point <= 0xFDEF or (point & 0xFFFE) == 0xFFFE)  # the last two: the noncharacters
 
 
 def display_name(value: str) -> str:
     name = unicodedata.normalize("NFC", value.strip())
-    if (not 1 <= len(name) <= 100
-            or any(unicodedata.category(c) in _REFUSED_CATEGORIES and c not in _JOINERS for c in name)
+    if (not 1 <= len(name) <= 100 or any(_refused_in_a_name(c) for c in name)
             or not any(unicodedata.category(c)[0] in "LN" for c in name)):
         raise ValidationFailed("invalid_display_name", "A display name is 1 to 100 characters with a letter or"
-                               " digit, without control, line-break or invisible characters")
+                               " digit, without control, line-break, invisible or private-use characters")
     return name
 
 

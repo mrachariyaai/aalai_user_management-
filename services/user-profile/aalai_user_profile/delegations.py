@@ -73,7 +73,9 @@ def accept_invite(conn: Connection, code: str, delegate_id: str, *, now: datetim
                   max_delegates: int) -> tuple[str, str]:
     """Make ``delegate_id``, whose account exists, the family delegate of the adult whose invite has this code: the new
     link's ID and the adult's AALAI ID. A refusal raises before anything is written, so a refused accept leaves the
-    invite open for the person it was meant for."""
+    invite open for the person it was meant for. Whitespace around the code is not part of it: a pasted code often
+    brings a space or a line break."""
+    code = code.strip()
     if len(code) > MAX_CODE_LENGTH or not code.isascii():
         raise invite_not_found()
     invite = conn.execute(text(

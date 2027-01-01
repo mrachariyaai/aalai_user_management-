@@ -206,6 +206,15 @@ def test_invite_refusals_do_not_consume_it(env):
     assert _rows(env, "select holder_id from dependents") == [(other,)]
 
 
+def test_a_code_pasted_with_whitespace_around_it_is_accepted(env):
+    adult, adult_auth = _person(env, "Lakshmi Iyer")
+    _, delegate_auth = _person(env)
+    code = _invite(env, adult_auth)["invite_code"]
+    _refused(_accept(env, delegate_auth, f"{code[:20]} {code[20:]}"), 404, "invite_not_found")  # inside: no code
+    link = _accepted(env, delegate_auth, f" {code}\n")
+    assert link["grantor"] == {"aalai_id": adult, "display_name": "Lakshmi Iyer"}
+
+
 def test_already_delegated_is_409_and_leaves_the_invite_open(env):
     adult, adult_auth = _person(env)
     delegate, delegate_auth = _person(env)
@@ -549,6 +558,23 @@ def test_guardian_links_are_not_delegations(env):
     dependents = env["client"].get("/v1/users/me/dependents", headers=guardian_auth).json()["dependents"]
     assert dependents == [minor_link]  # still active, and the delegation is no dependent
     assert _outbox(env, "dependent.unlinked") == []
+
+
+def test_a_delegation_cannot_be_edited_as_a_dependent(env):
+    """The delegate holds the link and the adult is its dependent, but the dependent PATCH is a guardian's, for a
+    minor: neither side can change the adult's account through it."""
+    adult, adult_auth = _person(env, "Lakshmi Iyer")
+    delegate, delegate_auth = _person(env, "Arjun Iyer")
+    link = _accepted(env, delegate_auth, _invite(env, adult_auth)["invite_code"])
+    for auth in (delegate_auth, adult_auth):
+        resp = env["client"].patch(f"/v1/users/me/dependents/{link['link_id']}",
+                                   json={"display_name": "Someone Else", "preferred_language": "hi"}, headers=auth)
+        _refused(resp, 404, "not_found")
+    account = env["client"].get("/v1/users/me", headers=adult_auth).json()
+    assert (account["display_name"], account["preferred_language"]) == ("Lakshmi Iyer", "en")
+    assert _outbox(env, "profile.updated") == [{"identity_id": adult, "fields": ["display_name"]},
+                                              {"identity_id": delegate, "fields": ["display_name"]}]  # their own names
+    assert _audits(env, "user_profile.dependent.updated") == []
 
 
 def test_delegation_bodies_refuse_unknown_fields(env):

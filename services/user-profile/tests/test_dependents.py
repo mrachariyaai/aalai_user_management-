@@ -21,6 +21,7 @@ from aalai_common.migrate import apply_migrations
 from aalai_common.service_auth import ServiceSigner
 from aalai_common.testing import TestIssuer
 from aalai_user_profile import api_dependents
+from aalai_user_profile.guardians import SelfDeclarationVerifier
 from aalai_user_profile.identity_client import HttpIdentityClient, identity_unavailable
 
 URL = "/v1/users/me/dependents"
@@ -161,6 +162,19 @@ def test_same_idempotency_key_makes_one_dependent(env):
     assert len(_list(env, auth)) == 5
 
 
+def test_same_idempotency_key_with_another_body_answers_the_first_link(env):
+    """A key names one add: a request that repeats it answers what the first made, whatever its body, and adds and
+    changes nothing. The bodies are not compared (resolution 7)."""
+    _, auth = _guardian(env)
+    first = _added(env, auth, "Anu Raman", key="tap-1")
+    again = _add(env, auth, "Meera Raman", key="tap-1", preferred_language="ml")
+    assert again.status_code == 200, again.text
+    assert again.json() == first
+    assert len(env["identity"].created) == 1 and _list(env, auth) == [first]  # still Anu Raman, in en
+    assert len(_outbox(env, "dependent.linked")) == 1 and _outbox(env, "profile.updated") == []
+    assert len(_audits(env, "user_profile.dependent.added")) == 1
+
+
 def test_a_key_is_the_guardians_own(env):
     _, auth = _guardian(env)
     _, other = _guardian(env)
@@ -186,7 +200,9 @@ def test_concurrent_adds_with_one_key_make_one_link(env):
     assert stored == link_id
     assert len(_outbox(env, "dependent.linked")) == 1
     assert len(_audits(env, "user_profile.dependent.added")) == 1
-    # Identities minted for the requests that lost stay unlinked, with no account here (Plan 6 sweeps them).
+    # The identities minted for the requests that lost are linked to no one. Nothing delivers their user.registered
+    # here; on the real stack it arrives, and each gets an account (users and user_preferences rows) like anyone's:
+    # Plan 6's orphan sweep deletes both with the identity.
     assert {r.id for r in _rows(env, "select id from users")} == {holder, minor}
 
 
@@ -626,3 +642,42 @@ def test_identity_outage_is_503_identity_unavailable(env, failure):
         with pytest.raises(ServiceUnavailable) as e:
             call()
         assert e.value.code == "identity_unavailable"
+
+
+# Identity refusing user-profile (the guardian check is a GET, the mint a POST). A GET's 404 is not here: a missing
+# guardian is refused as identity_inactive.
+REFUSALS = ([(status, "GET") for status in (401, 403, 422, 429)]
+            + [(status, "POST") for status in (401, 403, 404, 422, 429)])
+
+
+@pytest.mark.parametrize("status, refused", REFUSALS, ids=[f"{m}-{s}" for s, m in REFUSALS])
+def test_an_identity_refusal_is_503_identity_unavailable(env, caplog, status, refused):
+    """A refusal by identity is identity failing to do what user-profile must ask of it, not anything the person
+    did: they get the outage's answer, and the log keeps identity's status and code, nothing of the request."""
+    holder = new_id("usr")
+
+    def identity(request: httpx.Request) -> httpx.Response:
+        if request.method == refused:
+            return httpx.Response(status, json={"error": {"code": "refused_by_identity",
+                                                          "message": "Identity will not do this for user-profile"}})
+        if request.method == "GET":
+            return httpx.Response(200, json={"id": holder, "kind": "user", "did": "did:web:id.aalai.test:id:x",
+                                             "status": "active", "verified": ["mobile"]})
+        return httpx.Response(201, json={"id": new_id("usr"), "did": "did:web:id.aalai.test:id:y", "kind": "user"})
+
+    client = HttpIdentityClient(ServiceSigner("user-profile", env["keys"]),
+                                ServiceDirectory.load(env["settings"].services_file),
+                                transport=httpx.MockTransport(identity))
+    env["app"].state.identity = client
+    env["app"].state.guardian_verifier = SelfDeclarationVerifier(client, env["clock"], "test")
+    caplog.set_level(logging.WARNING)
+    resp = _add(env, env["user_auth"](holder), key="k1")
+    _refused(resp, 503, "identity_unavailable")
+    error = resp.json()["error"]
+    assert not any(name in error["message"].lower() for name in json.loads(env["settings"].services_file.read_text()))
+    assert error["details"] == {} and "refused_by_identity" not in resp.text and "will not" not in resp.text
+    [line] = [r.getMessage() for r in caplog.records if r.name == "aalai.user_profile.identity"]
+    assert str(status) in line and "refused_by_identity" in line
+    assert holder not in caplog.text and "will not" not in caplog.text and "Anu" not in caplog.text
+    _nothing_written(env)
+    assert [r["reason"] for r in _audits(env)] == ["identity_unavailable"]

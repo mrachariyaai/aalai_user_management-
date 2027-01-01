@@ -3,6 +3,8 @@ audit details or logs."""
 import json
 import logging
 import re
+import subprocess
+import sys
 from concurrent.futures import ThreadPoolExecutor
 from threading import Barrier
 
@@ -10,6 +12,10 @@ import pytest
 from sqlalchemy import text
 
 from aalai_common.ids import new_id
+from aalai_common.keys import FieldCipher, LocalKeyManager
+from aalai_user_profile.accounts import ACCOUNT_KEY_LABEL
+from aalai_user_profile.api import ACCOUNT_RULES, PREFERENCE_RULES, AccountChanges, PreferenceChanges
+from aalai_user_profile.api_dependents import DEPENDENT_RULES
 
 ME = "/v1/users/me"
 PREFERENCES = "/v1/users/me/preferences"
@@ -151,13 +157,22 @@ def test_quiet_hours_rules(env, person):
     bad = [{**QUIET, "end": "22:00"}, {**QUIET, "start": "24:00"}, {**QUIET, "start": "7:00"},
            {**QUIET, "end": "07:00\n"}, {**QUIET, "start": 2200}, {**QUIET, "timezone": "Mars/Olympus"},
            {**QUIET, "timezone": "../../etc/passwd"}, {**QUIET, "timezone": ["Asia/Kolkata"]},
-           {"start": "22:00", "end": "07:00"}, {**QUIET, "days": "all"}, {}]
+           {"start": "22:00", "end": "07:00"}, {**QUIET, "days": "all"}, {},
+           {**QUIET, "timezone": "localtime"}, {**QUIET, "timezone": "Factory"}]  # listed by zoneinfo, no place's
     for value in bad:
         resp = _patch(env, auth, {"quiet_hours": value}, PREFERENCES)
         _refused(resp, "invalid_quiet_hours")
         assert "Olympus" not in resp.text and "passwd" not in resp.text
     assert _get(env, auth)["preferences"]["quiet_hours"] == QUIET
     assert _ok(env, auth, {"quiet_hours": None}, PREFERENCES)["preferences"]["quiet_hours"] is None
+
+
+@pytest.mark.parametrize("listed", [set(), {"localtime", "Factory"}], ids=["none", "no_place"])
+def test_without_a_time_zone_database_the_rules_do_not_load(listed):
+    """Quiet hours would refuse every time zone: the service fails at start instead, and says what is missing."""
+    script = f"import zoneinfo; zoneinfo.available_timezones = lambda: {listed!r}; import aalai_user_profile.rules"
+    run = subprocess.run([sys.executable, "-c", script], capture_output=True, text=True)
+    assert run.returncode != 0 and "tzdata" in run.stderr.splitlines()[-1], run.stderr
 
 
 def test_security_notices_cannot_be_opted_out(env, person):
@@ -180,6 +195,17 @@ def test_unknown_fields_are_refused(env, person, path, body):
     _, auth = person
     assert _patch(env, auth, body, path).status_code == 422
     assert _get(env, auth)["display_name"] is None and _updates(env) == []
+
+
+@pytest.mark.parametrize("path, body, code", [
+    (ME, {"preferred_language": "english", "display_name": ""}, "invalid_display_name"),
+    (PREFERENCES, {"notification_opt_outs": ["newsletter"], "quiet_hours": {}, "channels": []}, "invalid_channels"),
+])
+def test_of_several_bad_fields_the_first_declared_decides(env, person, path, body, code):
+    """The same body always answers the same error: the fields are checked in their declared order, not the body's or
+    a set's."""
+    _, auth = person
+    _refused(_patch(env, auth, body, path), code)
 
 
 @pytest.mark.parametrize("path", [ME, PREFERENCES])
@@ -283,3 +309,43 @@ def test_edits_are_audited_with_field_names_only(env, person):
         assert record["actor_id"] == x and record["result"] == "success"
         assert record["resource_id"] is None and record["subject_pseudonym"] is None
     assert not re.search("Priya|Kolkata|ta-IN|push", json.dumps(records))
+
+
+def _reseal(env, identity_id, table, value):
+    """Store ``value`` as the person's account (table users) or preferences (user_preferences), sealed as the service
+    seals them: what a row written before a later plan added a field holds."""
+    cipher = FieldCipher(LocalKeyManager.load_or_create(env["settings"].master_key_path).derive(ACCOUNT_KEY_LABEL))
+    column, key = {"users": ("account_enc", "id"), "user_preferences": ("preferences_enc", "identity_id")}[table]
+    with env["db"].transaction() as conn:
+        conn.execute(text(f"update {table} set {column} = :enc where {key} = :id"),
+                     {"id": identity_id, "enc": cipher.encrypt(json.dumps(value), aad=f"{table}:{identity_id}")})
+
+
+def test_an_account_stored_without_a_field_reads_it_as_the_default(env, person):
+    x, auth = person
+    _get(env, auth)
+    _reseal(env, x, "users", {"display_name": "Priya Raman"})  # no preferred_language
+    body = _get(env, auth)
+    assert (body["display_name"], body["preferred_language"]) == ("Priya Raman", "en")
+    assert _ok(env, auth, {"preferred_language": "hi"})["preferred_language"] == "hi"
+    assert _updates(env) == [{"identity_id": x, "fields": ["preferred_language"]}]
+    assert _get(env, auth)["display_name"] == "Priya Raman"
+
+
+def test_preferences_stored_without_a_field_read_it_as_the_default(env, person):
+    x, auth = person
+    _get(env, auth)
+    _reseal(env, x, "user_preferences", {"channels": ["sms"], "quiet_hours": QUIET})  # no notification_opt_outs
+    body = _ok(env, auth, {"notification_opt_outs": ["marketing"]}, PREFERENCES)
+    assert body["preferences"] == {"channels": ["sms"], "quiet_hours": QUIET, "notification_opt_outs": ["marketing"]}
+    assert _updates(env) == [{"identity_id": x, "fields": ["notification_opt_outs"]}]
+    _reseal(env, x, "user_preferences", {"channels": ["sms"], "quiet_hours": QUIET})
+    assert _get(env, auth)["preferences"] == {"channels": ["sms"], "quiet_hours": QUIET, "notification_opt_outs": []}
+
+
+@pytest.mark.parametrize("body, rules_", [(AccountChanges, ACCOUNT_RULES), (PreferenceChanges, PREFERENCE_RULES),
+                                          (AccountChanges, DEPENDENT_RULES)],
+                         ids=["account", "preferences", "dependent"])
+def test_every_field_of_an_edit_has_a_rule(body, rules_):
+    """A field added to a PATCH body without a rule would answer 500 (a KeyError) instead of being checked."""
+    assert set(body.model_fields) == set(rules_)

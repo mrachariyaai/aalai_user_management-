@@ -63,8 +63,10 @@ def edit_preferences(body: PreferenceChanges, request: Request, ctx: RequestCont
 
 
 def _edit(request: Request, ctx: RequestContext, body: BaseModel, checks: dict, update, action: str) -> dict:
-    """Check the named fields, apply them, and report what changed: field names only, never values."""
-    changes = {name: checks[name](getattr(body, name)) for name in body.model_fields_set}
+    """Check the named fields, apply them, and report what changed: field names only, never values. The fields are
+    checked in the model's order, so that with several bad ones the first declared always decides the error."""
+    changes = {name: checks[name](getattr(body, name))
+               for name in type(body).model_fields if name in body.model_fields_set}
     accounts = request.app.state.accounts
     identity_id = ctx.principal.sub
     with unit_of_work(request.app.state.db, ctx) as uow:
