@@ -10,6 +10,8 @@ universal access, notifications, events and audit.
 - API reference: `documentation/api/API.md`, with a Postman collection and environment for the dev
   stack. They are built from the code: `.venv/bin/python scripts/build_api_collection.py`, and
   `tests/test_api_collection.py` fails when they fall behind it.
+  A change to `VERSION`, a route, a docstring or an access declaration needs that script run
+  again: API.md and the collection carry the version.
 
 ## What the stack contains now
 
@@ -67,7 +69,8 @@ scripts/dev.sh restart audit    # any command takes service names
 
 - Services, ports and start order: `scripts/services.conf` (ports must match
   `shared/security/services.json`).
-- Databases: one per service, `aalaipf_<service>` on the local PostgreSQL socket
+- Databases: one per service, named `aalaipf_` plus the service name with hyphens as
+  underscores (for example `aalaipf_user_profile`), on the local PostgreSQL socket
   (`/var/run/postgresql`); `scripts/migrate_all.py --env dev` creates missing ones and applies
   migrations. Nothing is ever dropped.
 - Redis: `redis://127.0.0.1:6379/0`, keys under `aalai:<service>:`, `aalai:shared:` and
@@ -76,6 +79,9 @@ scripts/dev.sh restart audit    # any command takes service names
   `var/logs/`, PIDs in `var/run/`.
 - Audit chain check: `.venv/bin/python scripts/verify_audit_chain.py --env dev` (exit 1 if the chain or a personal-field digest is wrong).
 - Gateway options (JSON env values): `AALAI_GATEWAY_CORS_ORIGINS`, `AALAI_GATEWAY_EXTRA_ROUTES`.
+  Rate limits, in requests a minute per client IP: `AALAI_GATEWAY_RATE_LIMIT_ALL` (every
+  request, default 300) and `AALAI_GATEWAY_RATE_LIMIT_OTP` (paths under `/v1/auth/otp`,
+  default 20). They can change outside prod only: prod refuses to start with either one changed.
 
 ## Dev console
 
