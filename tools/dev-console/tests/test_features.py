@@ -229,10 +229,13 @@ def test_services_tab_shows_a_service_not_built_yet_with_its_plan():
     assert "innerHTML" not in health  # the plan is FEATURES.md text: shown as text
 
 
-# The same page, with a console that answers as the services do: the run signs a new test person in, then invites a
-# family delegate and cancels the invite. Every call the run sends is recorded, and the invite's code must show nowhere.
+# The same page, with a console that answers as the services do: the run signs a new test person in, reads and edits
+# their account, then invites a family delegate and cancels the invite. Every call the run sends is recorded, and the
+# invite's code must show nowhere.
 SECRET_CODE = "Delegation-Code-Never-Shown-0123456789abcd"
 INVITE_ID = "dli_01JQZXV9W4B6K8M2N5P7R3T0YC"
+ACCOUNT_REPLY = '"GET /v1/users/me": [200, { aalai_id: "usr_1" }],'
+PREFERENCES_REPLY = '"PATCH /v1/users/me/preferences": [200, { preferences: { notification_opt_outs: ["marketing"] } }],'
 DELEGATION_RUN = PAGE[:PAGE.index("const refused")] + r"""
 const sent = [];
 const replies = {
@@ -244,6 +247,8 @@ const replies = {
   "POST /v1/users/me/delegations": [201, { invite_id: "INVITE_ID", invite_code: "SECRET_CODE",
                                            expires_at: "2027-01-04T00:00:00+00:00" }],
   "DELETE /v1/users/me/delegations/INVITE_ID": [204, ""],
+  ACCOUNT_REPLY
+  PREFERENCES_REPLY
 };
 const fetch = async (url, options) => {
   if (url !== "/api/call") return { ok: true, status: 200, json: async () => answers[url] };
@@ -252,7 +257,8 @@ const fetch = async (url, options) => {
   const [status, body] = replies[`${call.method} ${call.path}`] || [200, {}];
   return { ok: true, status: 200, json: async () => ({ status, body, elapsed_ms: 1 }) };
 };
-""".replace("INVITE_ID", INVITE_ID).replace("SECRET_CODE", SECRET_CODE) + PAGE[
+""".replace("INVITE_ID", INVITE_ID).replace("SECRET_CODE", SECRET_CODE).replace(
+    "ACCOUNT_REPLY", ACCOUNT_REPLY).replace("PREFERENCES_REPLY", PREFERENCES_REPLY) + PAGE[
     PAGE.index("const ids = {};"):PAGE.index("// Pressed at once")] + r"""
 vm.runInContext("runChecks()", context).then(() => console.log(JSON.stringify({
   rows: ids["check-results"].children.slice(1).map((row) => [row.className, ...row.children.map((c) => c.textContent)]),
@@ -275,3 +281,27 @@ def test_a_run_invites_a_family_delegate_and_cancels_without_showing_the_code():
     assert (cancel["method"], cancel["path"], cancel["body"]) == ("DELETE", f"/v1/users/me/delegations/{INVITE_ID}",
                                                                   None)
     assert SECRET_CODE not in done.stdout  # in no row, note or element of the page, and in no call sent after it
+
+
+USER_PROFILE_ROWS = ("My account data (GET /v1/users/me)", "Update my preferences (PATCH /v1/users/me/preferences)")
+ERROR = '[500, { error: { code: "internal_error", message: "Internal error" } }],'
+
+
+@pytest.mark.skipif(shutil.which("node") is None, reason="Node runs the page's scripts")
+@pytest.mark.parametrize("account, preferences, state, note", [
+    (ACCOUNT_REPLY, PREFERENCES_REPLY, "pass", ""),
+    ('"GET /v1/users/me": ' + ERROR, '"PATCH /v1/users/me/preferences": ' + ERROR, "fail", "internal_error"),
+    ('"GET /v1/users/me": [200, { aalai_id: "usr_2" }],',  # someone else's account, and the edit not kept
+     '"PATCH /v1/users/me/preferences": [200, { preferences: { notification_opt_outs: [] } }],', "fail",
+     "unexpected_response"),
+], ids=["answered", "500", "wrong_body"])
+def test_a_run_checks_the_persons_account_and_preferences(account, preferences, state, note):
+    run = DELEGATION_RUN.replace(ACCOUNT_REPLY, account).replace(PREFERENCES_REPLY, preferences)
+    done = subprocess.run(["node", "-e", run, str(STATIC)], capture_output=True, text=True, timeout=30, check=True)
+    page = json.loads(done.stdout)
+    rows = {row[2]: row for row in page["rows"]}
+    for name in USER_PROFILE_ROWS:
+        row_state, _, _, _, _, row_note = rows[name]
+        assert (row_state, row_note) == (state, note), rows[name]
+    assert [(call["method"], call["path"]) for call in page["sent"] if call["path"].startswith("/v1/users/me")][:2] == [
+        ("GET", "/v1/users/me"), ("PATCH", "/v1/users/me/preferences")]
