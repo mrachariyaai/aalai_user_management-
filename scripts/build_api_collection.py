@@ -17,6 +17,7 @@ from the dev inbox, which never runs in production.
 from __future__ import annotations
 
 import argparse
+import contextlib
 import importlib
 import json
 import re
@@ -349,11 +350,12 @@ URL_OVERRIDE = {("DELETE", "/v1/auth/sessions/{session_id}"): "/v1/auth/sessions
                     "&code_challenge_method=S256")}
 
 
-def openapi_documents() -> dict[str, dict]:
-    """Each service's OpenAPI document, built from its code with throwaway keys.
+@contextlib.contextmanager
+def service_apps():
+    """Each service's app, built from its code with throwaway keys, for as long as the ``with`` lasts.
 
     Building an app connects to nothing; the database and Redis URLs point nowhere, so that a build that ever
-    tried would fail here instead of reaching a shared server. ``env`` is "dev": the documents are the dev stack's,
+    tried would fail here instead of reaching a shared server. ``env`` is "dev": the apps are the dev stack's,
     the dev inbox included.
     """
     from aalai_common.app import load_settings
@@ -365,7 +367,7 @@ def openapi_documents() -> dict[str, dict]:
     if built - set(SERVICES):
         raise SystemExit("services missing from SERVICES (add each with its dev port and folder title): "
                          + ", ".join(sorted(built - set(SERVICES))))
-    docs = {}
+    apps = {}
     with tempfile.TemporaryDirectory(prefix="aalai-api-") as tmp:
         keys = Path(tmp) / "keys"
         generate_service_keys(sorted(ServiceDirectory.load(REPO / "shared" / "security" / "services.json").names()),
@@ -376,8 +378,14 @@ def openapi_documents() -> dict[str, dict]:
             settings = settings.model_copy(update={
                 "env": "dev", "keys_dir": keys, "redis_url": "redis://127.0.0.1:1/0",
                 "database_url": f"postgresql+psycopg:///aalaipf_unused?host={tmp}"})
-            docs[service] = main.build_app(settings, kv=MemoryKV()).openapi()
-    return docs
+            apps[service] = main.build_app(settings, kv=MemoryKV())
+        yield apps
+
+
+def openapi_documents() -> dict[str, dict]:
+    """Each service's OpenAPI document (``service_apps``)."""
+    with service_apps() as apps:
+        return {service: app.openapi() for service, app in apps.items()}
 
 
 def internal_callers() -> dict[tuple[str, str], list[str]]:
